@@ -19,7 +19,8 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
   useEffect(() => {
     if (!loading && !user && !isPublicPath(pathname)) {
-      router.replace('/login');
+      const search = typeof window !== 'undefined' ? window.location.search : '';
+      router.replace(`/login${search}`);
     }
     if (!loading && user && pathname === '/login') {
       router.replace('/');

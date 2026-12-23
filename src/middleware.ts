@@ -19,11 +19,6 @@ function isPublicPage(pathname: string): boolean {
   return false;
 }
 
-function hasAuthCallbackParams(request: NextRequest): boolean {
-  const params = request.nextUrl.searchParams;
-  return params.has('code') || params.has('token_hash') || params.has('type');
-}
-
 function isPublicAsset(pathname: string): boolean {
   return (
     pathname.startsWith('/_next') ||
@@ -87,11 +82,8 @@ export async function middleware(request: NextRequest) {
   }
 
   if (!userId) {
-    // PKCE recovery/invite links land with ?code=. Let the browser client
-    // exchange that code instead of stripping it in a login redirect.
-    if (hasAuthCallbackParams(request)) {
-      return response;
-    }
+    // Keep PKCE/recovery params on the public login page so the browser
+    // client can exchange them. Do not skip auth just because they exist.
     const redirectUrl = new URL('/login', request.url);
     redirectUrl.searchParams.set('redirectTo', pathname);
     request.nextUrl.searchParams.forEach((value, key) => {
