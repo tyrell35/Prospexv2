@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { verifyWebhookSecret } from '@/lib/api-auth';
+import { internalAuthHeaders } from '@/lib/cron-auth';
 
 // ═══════════════════════════════════════════════════════════
 // INSTAGRAM WEBHOOK — Receives DMs via Meta Graph API
@@ -28,7 +29,10 @@ export async function GET(request: NextRequest) {
     .limit(1)
     .maybeSingle();
 
-  const verifyToken = config?.webhook_verify_token || process.env.INSTAGRAM_VERIFY_TOKEN || 'prospex_verify';
+  const verifyToken = config?.webhook_verify_token || process.env.INSTAGRAM_VERIFY_TOKEN;
+  if (!verifyToken) {
+    return NextResponse.json({ error: 'INSTAGRAM_VERIFY_TOKEN is not configured' }, { status: 500 });
+  }
 
   if (mode === 'subscribe' && token === verifyToken) {
     console.log('[Instagram Webhook] Verification successful');
@@ -132,7 +136,7 @@ export async function POST(request: NextRequest) {
 
         const engineRes = await fetch(new URL('/api/ai-conversation', request.url).toString(), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
           body: JSON.stringify(enginePayload),
         });
 

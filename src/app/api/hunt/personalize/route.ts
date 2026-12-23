@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { authOr401 } from '@/lib/api-auth';
+import { authOrCronOr401 } from '@/lib/api-auth';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/personalize
@@ -182,7 +182,7 @@ async function callClaude(prompt: string, apiKey: string): Promise<{ opener: str
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await authOr401();
+  const auth = await authOrCronOr401(request);
   if (auth instanceof NextResponse) return auth;
 
   const body = (await request.json().catch(() => ({}))) as PersonalizeRequest;

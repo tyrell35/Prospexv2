@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 import { computeWarmupState } from '@/lib/ig-warmup';
 
 // ═══════════════════════════════════════════════════════
@@ -305,13 +306,8 @@ export async function GET(request: NextRequest) {
   const cron = url.searchParams.get('cron');
 
   if (cron === 'post_slack') {
-    const expected = process.env.CRON_SECRET;
-    if (expected) {
-      const authHeader = request.headers.get('authorization') || '';
-      if (authHeader !== `Bearer ${expected}`) {
-        return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-      }
-    }
+    const cronReject = cronOrUnauthorized(request);
+    if (cronReject) return cronReject;
     const summary = await buildSummary();
     const posted = await postToSlack(summary);
     return NextResponse.json({ success: true, posted, summary });

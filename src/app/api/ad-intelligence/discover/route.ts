@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 // ─── TYPES ───────────────────────────────────────────────────────
 interface MetaAd {
@@ -432,6 +433,8 @@ async function saveProspects(
 // ─── MAIN HANDLER ────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   const _auth = await authOr401(); if (_auth instanceof Response) return _auth;
+  const limited = await enforceRateLimit(req, 15);
+  if (!limited.success) return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
   try {
     const metaToken = process.env.META_AD_LIBRARY_TOKEN;
     if (!metaToken) {

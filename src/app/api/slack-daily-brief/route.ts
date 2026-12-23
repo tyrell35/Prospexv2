@@ -1,16 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 
 export async function GET(request: NextRequest) {
-  // Cron-only: validate the Vercel cron Bearer if CRON_SECRET is set.
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret) {
-    const auth = request.headers.get('authorization') || '';
-    if (auth !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-  }
+  const cronReject = cronOrUnauthorized(request);
+  if (cronReject) return cronReject;
   try {
     const { data: settings } = await supabase
       .from('settings')

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from '@/lib/api-auth';
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 
 // ═══════════════════════════════════════════════════════
 // FOLLOW-UP COMMAND CENTER
@@ -138,13 +139,8 @@ export async function GET(request: NextRequest) {
   const cron = url.searchParams.get('cron');
   if (!cron) return NextResponse.json({ error: 'cron param required' }, { status: 400 });
 
-  const expected = process.env.CRON_SECRET;
-  if (expected) {
-    const auth = request.headers.get('authorization') || '';
-    if (auth !== `Bearer ${expected}`) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-  }
+  const cronReject = cronOrUnauthorized(request);
+  if (cronReject) return cronReject;
 
   if (cron === 'schedule_reactivations') return scheduleReactivations();
   return NextResponse.json({ error: `Unknown cron: ${cron}` }, { status: 400 });

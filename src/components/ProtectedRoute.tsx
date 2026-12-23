@@ -5,7 +5,12 @@ import { useRouter, usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 
-const PUBLIC_PATHS = ['/login'];
+function isPublicPath(pathname: string): boolean {
+  if (pathname === '/login') return true;
+  if (pathname.startsWith('/pitch/') && pathname !== '/pitch') return true;
+  if (pathname.startsWith('/quote/')) return true;
+  return false;
+}
 
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -13,7 +18,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!loading && !user && !PUBLIC_PATHS.includes(pathname)) {
+    if (!loading && !user && !isPublicPath(pathname)) {
       router.replace('/login');
     }
     if (!loading && user && pathname === '/login') {
@@ -33,7 +38,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   }
 
   // Public paths don't need auth
-  if (PUBLIC_PATHS.includes(pathname)) {
+  if (isPublicPath(pathname)) {
     return <>{children}</>;
   }
 

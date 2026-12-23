@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 import { backfillSignatures, computeWinningOffers } from '@/lib/winning-offers';
 
 // ═══════════════════════════════════════════════════════
@@ -16,11 +17,8 @@ export async function GET(request: NextRequest) {
   // Allow cron: same GET pattern as other hunt routes
   const cron = url.searchParams.get('cron');
   if (cron === 'recompute') {
-    const expected = process.env.CRON_SECRET;
-    if (expected) {
-      const authHeader = request.headers.get('authorization') || '';
-      if (authHeader !== `Bearer ${expected}`) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
+    const cronReject = cronOrUnauthorized(request);
+    if (cronReject) return cronReject;
     const back = await backfillSignatures(1000);
     const comp = await computeWinningOffers();
     return NextResponse.json({ success: true, ...back, ...comp });

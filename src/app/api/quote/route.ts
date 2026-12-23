@@ -82,6 +82,12 @@ export async function GET(request: NextRequest) {
   const quoteId = searchParams.get('quoteId');
   const leadId = searchParams.get('leadId');
 
+  // Public share links fetch a single quote by id. Listing requires a session.
+  if (!quoteId) {
+    const _auth = await authOr401();
+    if (_auth instanceof Response) return _auth;
+  }
+
   if (quoteId) {
     const { data } = await supabase.from('quotes').select('*').eq('id', quoteId).single();
     if (data) {
