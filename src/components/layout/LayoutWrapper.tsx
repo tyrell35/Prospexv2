@@ -6,8 +6,9 @@ import type { ReactNode } from 'react';
 export default function LayoutWrapper({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isPitchPage = pathname.startsWith('/pitch/') && pathname !== '/pitch';
+  const isQuotePage = pathname.startsWith('/quote/');
 
-  if (isPitchPage) {
+  if (isPitchPage || isQuotePage) {
     return <main className="min-h-screen">{children}</main>;
   }
 

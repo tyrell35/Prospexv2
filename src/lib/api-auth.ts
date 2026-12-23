@@ -1,8 +1,9 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { User } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import { isCronAuthorized } from '@/lib/cron-secret';
 
 // ─── Authenticated user gate (for browser-driven API routes) ────────
 // Reads the Supabase auth cookie set by @supabase/ssr on sign-in and
@@ -44,6 +45,20 @@ export async function authOr401(): Promise<User | NextResponse> {
   return user;
 }
 
+function cronHeaderAuthorized(): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  return (headers().get('authorization') || '') === `Bearer ${secret}`;
+}
+
+/** Session cookie, or `Authorization: Bearer ${CRON_SECRET}` for internal/cron callers. */
+export async function authOrCronOr401(request?: NextRequest): Promise<User | { internal: true } | NextResponse> {
+  if (request ? isCronAuthorized(request) : cronHeaderAuthorized()) {
+    return { internal: true };
+  }
+  return authOr401();
+}
+
 // ─── Admin gate ──────────────────────────────────────────────────────
 // Resolves the user's team_members row and verifies they are an owner
 // or admin. Returns the row, or a 403 NextResponse to short-circuit.
@@ -73,18 +88,17 @@ export async function adminOr403(user: User): Promise<TeamMemberRow | NextRespon
 
 // ─── Webhook secret gate (for external POSTs from third-party tools) ─
 // Checks an `x-webhook-secret` header against the env var named by
-// `envVarName`. If the env var is unset, the webhook is left OPEN with a
-// loud warning so initial integrations can be plumbed without a chicken-
-// and-egg problem — but production deploys MUST set the secret.
+// `envVarName`. Missing secrets fail closed so unsigned callers cannot
+// write through webhook routes.
 
 export function verifyWebhookSecret(request: NextRequest, envVarName: string): NextResponse | null {
   const expected = process.env[envVarName];
   if (!expected) {
-    console.warn(
-      `[security] ${envVarName} is not set — webhook is unauthenticated. ` +
+    console.error(
+      `[security] ${envVarName} is not set — webhook rejected. ` +
       `Add it to Vercel env vars and configure the same value on the sender side.`
     );
-    return null; // open
+    return NextResponse.json({ error: `${envVarName} is not configured` }, { status: 500 });
   }
   const provided = request.headers.get('x-webhook-secret') || '';
   if (provided !== expected) {

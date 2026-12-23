@@ -31,7 +31,7 @@ create index if not exists idx_affluent_areas_last_scanned on public.affluent_ar
 create index if not exists idx_affluent_areas_scan_priority on public.affluent_areas(scan_priority);
 
 alter table public.affluent_areas enable row level security;
-create policy "Allow all on affluent_areas" on public.affluent_areas for all using (true) with check (true);
+create policy "Authenticated access" on public.affluent_areas for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 -- ─── ADD PLAYBOOK FIELDS TO LEADS TABLE ────────────────────
 alter table public.leads add column if not exists playbook_status text default 'none' check (playbook_status in ('none', 'generating', 'ready', 'sent'));
@@ -79,7 +79,7 @@ create table if not exists public.playbooks (
 create index if not exists idx_playbooks_lead_id on public.playbooks(lead_id);
 create index if not exists idx_playbooks_status on public.playbooks(status);
 alter table public.playbooks enable row level security;
-create policy "Allow all on playbooks" on public.playbooks for all using (true) with check (true);
+create policy "Authenticated access" on public.playbooks for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 -- ─── SCAN SCHEDULE TABLE ───────────────────────────────────
 create table if not exists public.scan_schedule (
@@ -95,7 +95,7 @@ create table if not exists public.scan_schedule (
 );
 
 alter table public.scan_schedule enable row level security;
-create policy "Allow all on scan_schedule" on public.scan_schedule for all using (true) with check (true);
+create policy "Authenticated access" on public.scan_schedule for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
 -- ─── ADD SLACK FIELDS TO SETTINGS TABLE ────────────────────
 alter table public.settings add column if not exists slack_webhook_url text;

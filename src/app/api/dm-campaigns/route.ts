@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
-import { authOr401 } from '@/lib/api-auth';
+import { authOr401, verifyWebhookSecret } from '@/lib/api-auth';
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 import { computeWarmupState } from '@/lib/ig-warmup';
 
 // ═══════════════════════════════════════════════════════
@@ -19,6 +20,9 @@ export async function POST(request: NextRequest) {
     if (action !== 'webhook_reply') {
       const _auth = await authOr401();
       if (_auth instanceof Response) return _auth;
+    } else {
+      const reject = verifyWebhookSecret(request, 'REPLY_WEBHOOK_SECRET');
+      if (reject) return reject;
     }
 
     switch (action) {
@@ -57,14 +61,8 @@ export async function GET(request: NextRequest) {
   const cron = url.searchParams.get('cron');
   if (!cron) return NextResponse.json({ error: 'cron param required' }, { status: 400 });
 
-  // If CRON_SECRET is set, require Bearer auth (Vercel sends this automatically)
-  const expected = process.env.CRON_SECRET;
-  if (expected) {
-    const auth = request.headers.get('authorization') || '';
-    if (auth !== `Bearer ${expected}`) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-  }
+  const cronReject = cronOrUnauthorized(request);
+  if (cronReject) return cronReject;
 
   if (cron === 'reset_daily') return manageAccounts({ sub_action: 'reset_daily' });
   if (cron === 'schedule_follow_ups') return scheduleFollowUps({});

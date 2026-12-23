@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
+import { internalAuthHeaders } from '@/lib/cron-auth';
 
 function getLocale(country: string | null) {
   const c = (country || '').toUpperCase();
@@ -285,7 +286,7 @@ export async function POST(request: NextRequest) {
           try {
             await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL ? new URL(request.url).origin : ''}/api/slack-post`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
               body: JSON.stringify({ lead_id: lid, playbook_id: playbook?.id }),
             });
           } catch { /* non-critical */ }
@@ -295,7 +296,12 @@ export async function POST(request: NextRequest) {
         try {
           await fetch(`${new URL(request.url).origin}/api/webhook/playbook-ready`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(process.env.PLAYBOOK_WEBHOOK_SECRET
+                ? { 'x-webhook-secret': process.env.PLAYBOOK_WEBHOOK_SECRET }
+                : {}),
+            },
             body: JSON.stringify({ lead_id: lid, playbook_id: playbook?.id }),
           });
         } catch { /* non-critical */ }

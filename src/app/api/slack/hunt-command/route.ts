@@ -74,12 +74,11 @@ export async function POST(request: NextRequest) {
   const signature = request.headers.get('x-slack-signature') || '';
   const secret = process.env.SLACK_SIGNING_SECRET;
 
-  if (secret) {
-    if (!verifySlackSignature(rawBody, timestamp, signature, secret)) {
-      return NextResponse.json({ error: 'invalid slack signature' }, { status: 401 });
-    }
-  } else {
-    console.warn('[hunt-command] SLACK_SIGNING_SECRET not set — signature verification skipped. Set it in Vercel env vars.');
+  if (!secret) {
+    return NextResponse.json({ error: 'SLACK_SIGNING_SECRET is not configured' }, { status: 500 });
+  }
+  if (!verifySlackSignature(rawBody, timestamp, signature, secret)) {
+    return NextResponse.json({ error: 'invalid slack signature' }, { status: 401 });
   }
 
   const params = new URLSearchParams(rawBody);

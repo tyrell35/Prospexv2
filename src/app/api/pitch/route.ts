@@ -160,6 +160,12 @@ export async function GET(request: NextRequest) {
   const leadId = searchParams.get('leadId');
   const pitchId = searchParams.get('pitchId');
 
+  // Public share links fetch a single pitch by id. Listing requires a session.
+  if (!pitchId) {
+    const _auth = await authOr401();
+    if (_auth instanceof Response) return _auth;
+  }
+
   if (pitchId) {
     const { data } = await supabase.from('pitches').select('*').eq('id', pitchId).single();
     // Increment view count

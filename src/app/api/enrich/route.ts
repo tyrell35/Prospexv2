@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 function extractEmails(text: string): string[] {
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -52,6 +53,8 @@ async function crawlWithFirecrawl(url: string): Promise<{ markdown: string } | n
 
 export async function POST(request: NextRequest) {
   const _auth = await authOr401(); if (_auth instanceof Response) return _auth;
+  const limited = await enforceRateLimit(request, 20);
+  if (!limited.success) return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
   try {
     const { leadIds } = await request.json();
     if (!leadIds || !Array.isArray(leadIds)) {

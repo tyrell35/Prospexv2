@@ -22,3 +22,11 @@ export const supabaseAdmin = createClient(url, serviceKey, {
     autoRefreshToken: false,
   },
 });
+
+/** Server-only helper. Never import this from client components. */
+export function getServiceSupabase() {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY is not set');
+  }
+  return supabaseAdmin;
+}

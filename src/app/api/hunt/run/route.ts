@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
+import { cronOrUnauthorized, internalAuthHeaders } from '@/lib/cron-auth';
+import { enforceRateLimit } from '@/lib/rate-limit';
 import {
   fetchWebsite, extractContacts, detectDevices, detectBookingSystem,
   loadDeviceKeywords, loadBookingFingerprints,
@@ -162,7 +164,7 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
               // internal call — pass along an auth token if we had one; for cron
               // this will hit the auth gate. We fall back to writing outreach
               // via direct db call on failure.
-              ...(process.env.CRON_SECRET ? { authorization: `Bearer ${process.env.CRON_SECRET}` } : {}),
+              ...internalAuthHeaders(),
             },
             body: JSON.stringify({ lead_ids: [lead.id], channel: 'instagram_dm', limit: 1 }),
           });
@@ -234,6 +236,8 @@ function request_url() { return _originHolder || 'http://localhost:3000'; }
 export async function POST(request: NextRequest) {
   const auth = await authOr401();
   if (auth instanceof NextResponse) return auth;
+  const limited = await enforceRateLimit(request, 10);
+  if (!limited.success) return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
 
   _originHolder = new URL(request.url).origin;
   const body = (await request.json().catch(() => ({}))) as RunRequest;
@@ -248,13 +252,8 @@ export async function GET(request: NextRequest) {
   const cron = url.searchParams.get('cron');
   if (!cron) return NextResponse.json({ error: 'cron param required' }, { status: 400 });
 
-  const expected = process.env.CRON_SECRET;
-  if (expected) {
-    const authHeader = request.headers.get('authorization') || '';
-    if (authHeader !== `Bearer ${expected}`) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-    }
-  }
+  const cronReject = cronOrUnauthorized(request);
+  if (cronReject) return cronReject;
 
   if (cron !== 'nightly') return NextResponse.json({ error: `Unknown cron: ${cron}` }, { status: 400 });
 

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
+import { cronOrUnauthorized, isCronAuthorized } from '@/lib/cron-auth';
+import { authOr401 } from '@/lib/api-auth';
 
 function getKey(envKey: string): string {
   return process.env[envKey] || '';
@@ -218,12 +220,11 @@ function calculateQualificationScore(lead: Record<string, unknown>, tier: number
 
 // ─── MAIN HANDLER ──────────────────────────────────────────
 export async function GET(request: NextRequest) {
-  // Cron-only: validate the Vercel cron Bearer if CRON_SECRET is set.
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret) {
-    const auth = request.headers.get('authorization') || '';
-    if (auth !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  // Cron uses CRON_SECRET. The Areas UI calls this same route with a session.
+  if (!isCronAuthorized(request)) {
+    const session = await authOr401();
+    if (session instanceof NextResponse) {
+      return cronOrUnauthorized(request) || session;
     }
   }
   try {

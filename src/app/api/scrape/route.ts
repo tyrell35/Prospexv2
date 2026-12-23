@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
-import { authOr401 } from "@/lib/api-auth";
+import { authOr401, authOrCronOr401 } from "@/lib/api-auth";
+import { enforceRateLimit } from '@/lib/rate-limit';
 import { parseCityFromAddress, findCountyForCity } from "@/lib/parse-location";
 
 function getKey(envKey: string): string { return process.env[envKey] || ''; }
@@ -674,7 +675,9 @@ async function enrichLeadsBatch(leads: LeadResult[], maxConcurrent: number = 3):
 
 // ─── MAIN HANDLER ──────────────────────────────────────────────
 export async function POST(request: NextRequest) {
-  const _auth = await authOr401(); if (_auth instanceof Response) return _auth;
+  const _auth = await authOrCronOr401(request); if (_auth instanceof Response) return _auth;
+  const limited = await enforceRateLimit(request, 20);
+  if (!limited.success) return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
   try {
     const { niche, location, country = 'United Kingdom', source, lat, lng } = await request.json();
     if (!niche || !location) {

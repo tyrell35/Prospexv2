@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
+import { internalAuthHeaders } from '@/lib/cron-auth';
 
 interface MarketBusiness {
   id?: string;
@@ -148,7 +149,7 @@ export async function POST(request: NextRequest) {
         try {
           const scrapeResponse = await fetch(new URL('/api/scrape', request.url).toString(), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...internalAuthHeaders() },
             body: JSON.stringify({ niche, location, country, source: 'google_maps' }),
           });
           if (scrapeResponse.ok) {

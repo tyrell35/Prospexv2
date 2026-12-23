@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS outreach_sequences (
 
 CREATE INDEX IF NOT EXISTS idx_sequences_status ON outreach_sequences(status);
 CREATE INDEX IF NOT EXISTS idx_sequences_channel ON outreach_sequences(channel);
-ALTER TABLE outreach_sequences DISABLE ROW LEVEL SECURITY;
+ALTER TABLE outreach_sequences ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON outreach_sequences;
+CREATE POLICY "Authenticated access" ON outreach_sequences FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- 2. SEQUENCE ENROLLMENTS (Which leads are in which sequences)
@@ -104,7 +106,9 @@ CREATE INDEX IF NOT EXISTS idx_enrollments_sequence ON sequence_enrollments(sequ
 CREATE INDEX IF NOT EXISTS idx_enrollments_lead ON sequence_enrollments(lead_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_status ON sequence_enrollments(status);
 CREATE INDEX IF NOT EXISTS idx_enrollments_next_send ON sequence_enrollments(next_send_at);
-ALTER TABLE sequence_enrollments DISABLE ROW LEVEL SECURITY;
+ALTER TABLE sequence_enrollments ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON sequence_enrollments;
+CREATE POLICY "Authenticated access" ON sequence_enrollments FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- 3. CONVERSATIONS (Unified message threads across all channels)
@@ -162,7 +166,9 @@ CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
 CREATE INDEX IF NOT EXISTS idx_conversations_intent ON conversations(latest_intent);
 CREATE INDEX IF NOT EXISTS idx_conversations_channel ON conversations(channel);
 CREATE INDEX IF NOT EXISTS idx_conversations_activity ON conversations(last_activity_at DESC);
-ALTER TABLE conversations DISABLE ROW LEVEL SECURITY;
+ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON conversations;
+CREATE POLICY "Authenticated access" ON conversations FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- 4. AI CONVERSATIONS (AI qualifier exchanges and outcomes)
@@ -212,7 +218,9 @@ CREATE TABLE IF NOT EXISTS ai_conversations (
 CREATE INDEX IF NOT EXISTS idx_ai_convos_conversation ON ai_conversations(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_ai_convos_lead ON ai_conversations(lead_id);
 CREATE INDEX IF NOT EXISTS idx_ai_convos_status ON ai_conversations(status);
-ALTER TABLE ai_conversations DISABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_conversations ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON ai_conversations;
+CREATE POLICY "Authenticated access" ON ai_conversations FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- 5. AUTOMATION RULES (Trigger → Action rules engine)
@@ -270,7 +278,9 @@ CREATE TABLE IF NOT EXISTS automation_rules (
 
 CREATE INDEX IF NOT EXISTS idx_rules_active ON automation_rules(is_active);
 CREATE INDEX IF NOT EXISTS idx_rules_trigger ON automation_rules(trigger_type);
-ALTER TABLE automation_rules DISABLE ROW LEVEL SECURITY;
+ALTER TABLE automation_rules ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON automation_rules;
+CREATE POLICY "Authenticated access" ON automation_rules FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- 6. WEBHOOK LOGS (Incoming webhooks from GHL, ManyChat, HeyReach)
@@ -300,7 +310,9 @@ CREATE TABLE IF NOT EXISTS webhook_logs (
 CREATE INDEX IF NOT EXISTS idx_webhooks_source ON webhook_logs(source);
 CREATE INDEX IF NOT EXISTS idx_webhooks_processed ON webhook_logs(processed);
 CREATE INDEX IF NOT EXISTS idx_webhooks_created ON webhook_logs(created_at DESC);
-ALTER TABLE webhook_logs DISABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Authenticated access" ON webhook_logs;
+CREATE POLICY "Authenticated access" ON webhook_logs FOR ALL TO authenticated USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 
 -- Done! 6 new tables created:

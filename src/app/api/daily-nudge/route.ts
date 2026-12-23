@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
+import { cronOrUnauthorized } from '@/lib/cron-auth';
 
 export const maxDuration = 120;
 
@@ -232,8 +233,8 @@ export async function GET(request: NextRequest) {
   if (cron !== 'post') {
     return NextResponse.json({ ok: true, endpoint: 'daily-nudge', usage: 'GET ?cron=post, or POST {action:"get"}' });
   }
-  // Cron path — Vercel calls this unauthenticated, so it is read-plus-append
-  // only and never mutates lead state.
+  const cronReject = cronOrUnauthorized(request);
+  if (cronReject) return cronReject;
   const summary = await buildSummary();
   const posted = await postToSlack(summary);
   await snapshot(summary);

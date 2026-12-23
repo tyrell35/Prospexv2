@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { authOr401 } from '@/lib/api-auth';
+import { authOrCronOr401 } from '@/lib/api-auth';
 import { searchAdsByKeyword, classifySeedResult, type AdRow } from '@/lib/meta-ads';
 
 // ═══════════════════════════════════════════════════════
@@ -61,7 +61,7 @@ function currencyFor(country: string): string {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await authOr401();
+  const auth = await authOrCronOr401(request);
   if (auth instanceof NextResponse) return auth;
 
   const body = (await request.json().catch(() => null)) as RequestBody | null;

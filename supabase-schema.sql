@@ -166,10 +166,10 @@ alter table public.activity_log enable row level security;
 alter table public.search_history enable row level security;
 alter table public.pitches enable row level security;
 
-create policy "Allow all on leads" on public.leads for all using (true) with check (true);
-create policy "Allow all on audits" on public.audits for all using (true) with check (true);
-create policy "Allow all on deep_audits" on public.deep_audits for all using (true) with check (true);
-create policy "Allow all on settings" on public.settings for all using (true) with check (true);
-create policy "Allow all on activity_log" on public.activity_log for all using (true) with check (true);
-create policy "Allow all on search_history" on public.search_history for all using (true) with check (true);
-create policy "Allow all on pitches" on public.pitches for all using (true) with check (true);
+create policy "Authenticated access" on public.leads for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.audits for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.deep_audits for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.settings for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.activity_log for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.search_history for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+create policy "Authenticated access" on public.pitches for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
