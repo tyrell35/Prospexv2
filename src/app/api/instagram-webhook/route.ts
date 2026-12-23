@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { verifyWebhookSecret } from '@/lib/api-auth';
 import { internalAuthHeaders } from '@/lib/cron-auth';
+
+function verifyMetaSignature(rawBody: string, signature: string, secret: string): boolean {
+  const digest = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(digest), Buffer.from(signature));
+  } catch {
+    return false;
+  }
+}
 
 // ═══════════════════════════════════════════════════════════
 // INSTAGRAM WEBHOOK — Receives DMs via Meta Graph API
@@ -43,14 +53,27 @@ export async function GET(request: NextRequest) {
 }
 
 // POST — Receive incoming messages
-// TODO: For full Meta-compliant verification, validate the x-hub-signature-256
-// HMAC header using the Meta App Secret. The shared-secret check below is a
-// minimal fallback for non-Meta callers.
+// Meta signs deliveries with x-hub-signature-256. Non-Meta callers can still
+// authenticate with x-webhook-secret when INSTAGRAM_WEBHOOK_SECRET is set.
 export async function POST(request: NextRequest) {
-  const reject = verifyWebhookSecret(request, 'INSTAGRAM_WEBHOOK_SECRET');
-  if (reject) return reject;
+  const rawBody = await request.text();
+  const metaSignature = request.headers.get('x-hub-signature-256') || '';
+  const metaSecret = process.env.META_APP_SECRET || process.env.INSTAGRAM_APP_SECRET || '';
+
+  if (metaSignature) {
+    if (!metaSecret) {
+      return NextResponse.json({ error: 'META_APP_SECRET is not configured' }, { status: 500 });
+    }
+    if (!verifyMetaSignature(rawBody, metaSignature, metaSecret)) {
+      return NextResponse.json({ error: 'invalid meta signature' }, { status: 401 });
+    }
+  } else {
+    const reject = verifyWebhookSecret(request, 'INSTAGRAM_WEBHOOK_SECRET');
+    if (reject) return reject;
+  }
+
   try {
-    const body = await request.json();
+    const body = JSON.parse(rawBody);
 
     // Instagram webhook payload structure:
     // { object: "instagram", entry: [{ id, time, messaging: [{ sender, recipient, timestamp, message }] }] }

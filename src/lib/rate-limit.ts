@@ -62,5 +62,6 @@ export async function enforceRateLimit(
   limit: number,
   token?: string,
 ): Promise<{ success: boolean; remaining: number }> {
-  return defaultLimiter.check(limit, token || clientIp(request));
+  const path = new URL(request.url).pathname;
+  return defaultLimiter.check(limit, token || `${path}:${clientIp(request)}`);
 }

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { rateLimit } from '../src/lib/rate-limit.ts';
+import { enforceRateLimit, rateLimit } from '../src/lib/rate-limit.ts';
 import { isCronAuthorized } from '../src/lib/cron-secret.ts';
 
 describe('rateLimit', () => {
@@ -10,6 +10,20 @@ describe('rateLimit', () => {
     assert.equal((await limiter.check(2, 'ip-1')).success, true);
     assert.equal((await limiter.check(2, 'ip-1')).success, false);
     assert.equal((await limiter.check(2, 'ip-2')).success, true);
+  });
+
+  it('keeps separate buckets per route path', async () => {
+    const scrape = new Request('https://example.com/api/scrape', {
+      headers: { 'x-forwarded-for': '203.0.113.10' },
+    });
+    const audit = new Request('https://example.com/api/deep-audit', {
+      headers: { 'x-forwarded-for': '203.0.113.10' },
+    });
+    for (let i = 0; i < 20; i += 1) {
+      assert.equal((await enforceRateLimit(scrape, 20)).success, true);
+    }
+    assert.equal((await enforceRateLimit(scrape, 20)).success, false);
+    assert.equal((await enforceRateLimit(audit, 15)).success, true);
   });
 });
 
