@@ -258,10 +258,12 @@ export function carryAdHistory(opts: {
   previousDate: string | null | undefined;
   previousCount: number | null | undefined;
 }): { first_ever_ad_date: string | null; total_ads_all_time: number | null } {
-  const samePage = !!opts.nextPageId && !!opts.previousPageId && opts.nextPageId === opts.previousPageId;
+  // Drop history only when both page IDs are known and they differ.
+  // A missing ID is not proof the clinic page changed.
+  const pageChanged = !!opts.nextPageId && !!opts.previousPageId && opts.nextPageId !== opts.previousPageId;
   return {
-    first_ever_ad_date: samePage ? opts.previousDate ?? null : null,
-    total_ads_all_time: samePage ? opts.previousCount ?? null : null,
+    first_ever_ad_date: pageChanged ? null : opts.previousDate ?? null,
+    total_ads_all_time: pageChanged ? null : opts.previousCount ?? null,
   };
 }
 

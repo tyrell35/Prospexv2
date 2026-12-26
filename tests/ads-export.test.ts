@@ -38,7 +38,7 @@ describe('Facebook page ID resolution', () => {
 });
 
 describe('ad history carry-forward', () => {
-  it('keeps history only when the Facebook page ID is unchanged', () => {
+  it('keeps history unless the Facebook page ID actually changed', () => {
     assert.deepEqual(
       carryAdHistory({
         previousPageId: '111111111111',
@@ -56,6 +56,24 @@ describe('ad history carry-forward', () => {
         previousCount: 12,
       }),
       { first_ever_ad_date: null, total_ads_all_time: null },
+    );
+    assert.deepEqual(
+      carryAdHistory({
+        previousPageId: '111111111111',
+        nextPageId: null,
+        previousDate: '2020-01-01',
+        previousCount: 12,
+      }),
+      { first_ever_ad_date: '2020-01-01', total_ads_all_time: 12 },
+    );
+    assert.deepEqual(
+      carryAdHistory({
+        previousPageId: null,
+        nextPageId: '111111111111',
+        previousDate: '2020-01-01',
+        previousCount: 12,
+      }),
+      { first_ever_ad_date: '2020-01-01', total_ads_all_time: 12 },
     );
   });
 });
