@@ -1,0 +1,90 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { extractFbPageIdFromUrl, pageNamesMatch } from '../src/lib/facebook-page.ts';
+import { adActivityFromMetaStatus } from '../src/lib/meta-ads.ts';
+import {
+  WEBREVAMP_CSV_HEADERS,
+  buildWebRevampCsv,
+  isAdRunningWeakWebsite,
+} from '../src/lib/webrevamp-export.ts';
+
+describe('Facebook page ID resolution', () => {
+  it('reads numeric IDs from stored Facebook URLs', () => {
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/123456789012'), '123456789012');
+    assert.equal(extractFbPageIdFromUrl('https://facebook.com/profile.php?id=998877665544'), '998877665544');
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/pages/Harley-Dental/112233445566'), '112233445566');
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/harleydental'), null);
+  });
+});
+
+describe('page-name verified Meta fallback', () => {
+  it('accepts a normalised page_name match and rejects unrelated keyword hits', () => {
+    assert.equal(pageNamesMatch('Harley Dental Ltd', 'Harley Dental'), true);
+    assert.equal(pageNamesMatch('Harley Dental', 'Unrelated Aesthetics Clinic'), false);
+    assert.equal(pageNamesMatch('Harley Dental', 'Dental Marketing Agency'), false);
+  });
+});
+
+describe('failed Meta calls stay unknown', () => {
+  it('never maps a missing token or failed call to not running', () => {
+    assert.equal(adActivityFromMetaStatus('missing_token', false), 'not_checked');
+    assert.equal(adActivityFromMetaStatus('error', false), 'unknown');
+    assert.equal(adActivityFromMetaStatus('rate_limited', false), 'unknown');
+    assert.equal(adActivityFromMetaStatus('ok', false), 'none');
+    assert.equal(adActivityFromMetaStatus('ok', true), 'active');
+  });
+});
+
+describe('WebRevamp Pro CSV export', () => {
+  const lead = {
+    business_name: 'Harley Dental',
+    niche: 'Cosmetic Dentist',
+    city: 'London',
+    website: 'https://harleydental.example',
+    instagram_url: 'https://instagram.com/harleydental',
+    phone: '02070000000',
+    email: 'hello@harleydental.example',
+    google_rating: 4.7,
+    google_review_count: 92,
+    audit_score: 36,
+    audit_data: {
+      ssl_check: true,
+      mobile_score: 28,
+      speed_score: 41,
+      has_booking: false,
+      has_click_to_call: true,
+    },
+    ads_active: true,
+    ad_activity: 'active',
+    ad_count: 4,
+    ad_days_running: 80,
+    library_url: 'https://facebook.com/ads/library/?id=1',
+  };
+
+  it('outputs the exact WebRevamp Pro import columns', () => {
+    const csv = buildWebRevampCsv([lead]);
+    const [header, row] = csv.split('\n');
+    assert.equal(header, WEBREVAMP_CSV_HEADERS.join(','));
+    assert.equal(
+      header,
+      'Business Name,Niche,City,Website URL,Instagram or Facebook URL,Phone,Email or Contact URL,Google Rating,Review Count,Active Ads Proof,Top 2 Website Flaws',
+    );
+    assert.match(row, /Harley Dental/);
+    assert.match(row, /4 active ads/);
+    assert.match(row, /Weak mobile PageSpeed/);
+    assert.match(row, /Slow desktop speed/);
+  });
+
+  it('filters to ad-running weak-website leads', () => {
+    assert.equal(isAdRunningWeakWebsite(lead), true);
+    const csv = buildWebRevampCsv([
+      lead,
+      { ...lead, business_name: 'Strong Site', audit_score: 88, ads_active: true },
+      { ...lead, business_name: 'No Ads', ads_active: false, ad_activity: 'none' },
+    ], { adRunningWeakWebsiteOnly: true });
+    assert.equal(csv.split('\n').length, 2);
+    assert.match(csv, /Harley Dental/);
+    assert.doesNotMatch(csv, /Strong Site/);
+    assert.doesNotMatch(csv, /No Ads/);
+  });
+});

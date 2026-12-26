@@ -18,7 +18,10 @@ export async function POST(request: NextRequest) {
       const { data: lead } = await supabase.from('leads').select('*').eq('id', leadId).single();
       if (!lead) continue;
 
-      const scoreResult = calculateLeadScore(lead);
+      const scoreResult = calculateLeadScore({
+        ...lead,
+        ads_active: lead.ad_activity === 'active' ? true : lead.ad_activity === 'none' ? false : null,
+      });
 
       await supabase.from('leads').update({
         lead_score: scoreResult.total,

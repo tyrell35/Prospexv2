@@ -316,9 +316,11 @@ function HuntRowCard({ row, onPushGhl, pushing }: { row: HuntRow; onPushGhl: () 
               <p><Building2 className="w-3 h-3 inline mr-1 text-prospex-dim" /> Devices: <span className="text-prospex-text">{devices.slice(0, 4).join(', ')}</span></p>
             )}
             <p className="flex items-center gap-2 flex-wrap">
-              {row.intel?.ads_active
+              {row.intel?.ads_active === true
                 ? <span className="text-prospex-green flex items-center gap-1"><Radio className="w-3 h-3" /> {row.intel.ad_count} active ads · {row.intel.ad_days_running ?? '?'}d</span>
-                : <span className="text-prospex-dim">❌ no active ads</span>}
+                : row.intel?.ads_active === false
+                  ? <span className="text-prospex-dim">Checked — no active ads</span>
+                  : <span className="text-prospex-dim">Ad status unknown / not checked</span>}
               {row.intel?.library_url && (
                 <a href={row.intel.library_url} target="_blank" rel="noopener noreferrer" className="text-prospex-cyan hover:underline text-[10px] flex items-center gap-0.5">
                   Ad Library <ExternalLink className="w-2.5 h-2.5" />

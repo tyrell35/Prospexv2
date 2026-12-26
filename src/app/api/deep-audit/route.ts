@@ -3,23 +3,20 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
 import { enforceRateLimit } from '@/lib/rate-limit';
+import { resolveLeadNiche } from '@/lib/niche-label';
 
 function getKey(envKey: string): string {
   return process.env[envKey] || '';
 }
 
 // ─── SEO Module ──────────────────────────────────────────────
-async function analyzeSEO(businessName: string, location: string, website: string) {
+async function analyzeSEO(businessName: string, location: string, website: string, niche: string) {
   const login = getKey('DATAFORSEO_LOGIN');
   const password = getKey('DATAFORSEO_PASSWORD');
 
   if (!login || !password) {
-    return { keywords: [], domain_authority: null, total_organic_keywords: null, score: 0 };
+    return { keywords: [], domain_authority: null, total_organic_keywords: null, score: null as number | null };
   }
-
-  const niche = businessName.toLowerCase().includes('spa') ? 'med spa' :
-    businessName.toLowerCase().includes('clinic') ? 'aesthetic clinic' :
-    businessName.toLowerCase().includes('salon') ? 'beauty salon' : 'beauty';
 
   const keywords = [
     `${niche} ${location}`,
@@ -74,12 +71,16 @@ async function analyzeSEO(businessName: string, location: string, website: strin
     }
   } catch (err) {
     console.error('DataForSEO error:', err);
+    return { keywords: results, domain_authority: null, total_organic_keywords: null, score: null as number | null };
   }
 
-  // Calculate SEO score
-  let score = 50; // Start neutral
+  if (results.length === 0) {
+    return { keywords: [], domain_authority: null, total_organic_keywords: null, score: null as number | null };
+  }
+
+  let score = 50;
   const rankingKeywords = results.filter(r => r.position !== null);
-  score += rankingKeywords.length * 8; // +8 per keyword ranking
+  score += rankingKeywords.length * 8;
   rankingKeywords.forEach(r => {
     if (r.position <= 3) score += 5;
     else if (r.position <= 10) score += 3;
@@ -97,7 +98,7 @@ async function analyzeSEO(businessName: string, location: string, website: strin
 // ─── Competitor Module ───────────────────────────────────────
 async function analyzeCompetitors(businessName: string, niche: string, location: string) {
   const apiKey = getKey('OUTSCRAPER_API_KEY');
-  if (!apiKey) return { competitors: [], score: 50 };
+  if (!apiKey) return { competitors: [], score: null as number | null };
 
   try {
     const query = `${niche} ${location}`;
@@ -142,14 +143,14 @@ async function analyzeCompetitors(businessName: string, niche: string, location:
     return { competitors, score: Math.max(0, Math.min(100, score)) };
   } catch (err) {
     console.error('Competitor analysis error:', err);
-    return { competitors: [], score: 50 };
+    return { competitors: [], score: null as number | null };
   }
 }
 
 // ─── Reviews Module ──────────────────────────────────────────
 async function analyzeReviews(businessName: string, location: string) {
   const apiKey = getKey('OUTSCRAPER_API_KEY');
-  if (!apiKey) return { data: null, score: 50 };
+  if (!apiKey) return { data: null, score: null as number | null };
 
   try {
     const query = `${businessName} ${location}`;
@@ -162,7 +163,7 @@ async function analyzeReviews(businessName: string, location: string) {
     const data = await response.json();
     const place = data?.data?.[0];
 
-    if (!place) return { data: null, score: 50 };
+    if (!place) return { data: null, score: null as number | null };
 
     const reviews = place.reviews_data || [];
     const totalReviews = place.reviews || 0;
@@ -219,19 +220,19 @@ async function analyzeReviews(businessName: string, location: string) {
     };
   } catch (err) {
     console.error('Reviews analysis error:', err);
-    return { data: null, score: 50 };
+    return { data: null, score: null as number | null };
   }
 }
 
 // ─── AI Visibility Module ────────────────────────────────────
-async function analyzeAIVisibility(businessName: string, location: string) {
+async function analyzeAIVisibility(businessName: string, location: string, niche: string) {
   const openaiKey = getKey('OPENAI_API_KEY');
-  if (!openaiKey) return { data: null, score: 50 };
+  if (!openaiKey) return { data: null, score: null as number | null };
 
   const queries = [
-    `best med spa in ${location}`,
-    `top aesthetic clinics ${location}`,
-    `where to get botox in ${location}`,
+    `best ${niche} in ${location}`,
+    `top ${niche} ${location}`,
+    `recommended ${niche} near ${location}`,
   ];
 
   const checks: any[] = [];
@@ -284,8 +285,11 @@ async function analyzeAIVisibility(businessName: string, location: string) {
   }
 
   // Score
+  if (checks.length === 0) {
+    return { data: null, score: null as number | null };
+  }
   const mentionedCount = checks.filter(c => c.is_mentioned).length;
-  let score = Math.round((mentionedCount / Math.max(checks.length, 1)) * 100);
+  let score = Math.round((mentionedCount / checks.length) * 100);
 
   return {
     data: {
@@ -323,20 +327,21 @@ export async function POST(request: NextRequest) {
     // Update status
     await supabase.from('leads').update({ deep_audit_status: 'running' }).eq('id', leadId);
 
-    const location = lead.address?.split(',').slice(-2).join(',').trim() || 'United Kingdom';
-    const niche = 'med spa'; // Default niche
+    const location = lead.address?.split(',').slice(-2).join(',').trim() || lead.city || 'United Kingdom';
+    const niche = resolveLeadNiche({ niche: lead.niche, business_name: lead.business_name });
 
-    // Run all modules in parallel
     const [seoResult, competitorResult, reviewsResult, aiResult] = await Promise.all([
-      analyzeSEO(lead.business_name, location, lead.website || ''),
+      analyzeSEO(lead.business_name, location, lead.website || '', niche),
       analyzeCompetitors(lead.business_name, niche, location),
       analyzeReviews(lead.business_name, location),
-      analyzeAIVisibility(lead.business_name, location),
+      analyzeAIVisibility(lead.business_name, location, niche),
     ]);
 
-    // Calculate overall score
-    const scores = [seoResult.score, competitorResult.score, reviewsResult.score, aiResult.score];
-    const overallScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+    const measured = [seoResult.score, competitorResult.score, reviewsResult.score, aiResult.score]
+      .filter((s): s is number => typeof s === 'number');
+    const overallScore = measured.length > 0
+      ? Math.round(measured.reduce((a, b) => a + b, 0) / measured.length)
+      : null;
 
     // Save deep audit
     const { data: deepAudit } = await supabase.from('deep_audits').insert({
@@ -363,7 +368,7 @@ export async function POST(request: NextRequest) {
     // Log activity
     await supabase.from('activity_log').insert({
       action_type: 'deep_audit',
-      description: `Deep Audit completed for ${lead.business_name} — Score: ${overallScore}/100`,
+      description: `Deep Audit completed for ${lead.business_name} — Score: ${overallScore ?? 'unmeasured'}/100`,
       lead_id: leadId,
     });
 

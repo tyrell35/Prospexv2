@@ -55,6 +55,8 @@ interface RevenueLoss {
   loss_grade: 'critical' | 'high' | 'moderate' | 'low';
   top_3_fixes: string[];
   pitch_hook: string;
+  estimate_disclaimer: string;
+  assumptions: string[];
 }
 
 // Average ticket prices by treatment/niche (UK market)
@@ -151,9 +153,9 @@ async function calculateForLead(body: Record<string, unknown>) {
   const reviewLossMonthly = lostBookingsFromReviews * avgTicket;
 
   // ═══ WEBSITE LOSSES ═══
-  const websiteScore = lead.audit_score || lead.website_score || null;
+  const websiteScore = lead.audit_score ?? lead.website_score ?? null;
   const compAvgScore = comps.length > 0
-    ? Math.round(comps.filter((c: Record<string, unknown>) => c.audit_score).reduce((s: number, c: Record<string, unknown>) => s + ((c.audit_score as number) || 50), 0) / Math.max(comps.filter((c: Record<string, unknown>) => c.audit_score).length, 1))
+    ? Math.round(comps.filter((c: Record<string, unknown>) => typeof c.audit_score === 'number').reduce((s: number, c: Record<string, unknown>) => s + (c.audit_score as number), 0) / Math.max(comps.filter((c: Record<string, unknown>) => typeof c.audit_score === 'number').length, 1))
     : null;
 
   let bounceEstimate = 'normal';
@@ -181,12 +183,14 @@ async function calculateForLead(body: Record<string, unknown>) {
   }
 
   // ═══ AD GAP ═══
-  const runningAds = (lead.ad_count || 0) > 0 || lead.ad_activity === 'active';
+  const adActivity = (lead.ad_activity || '').toLowerCase();
+  const adsUnknown = !adActivity || adActivity === 'unknown' || adActivity === 'not_checked';
+  const runningAds = (lead.ad_count || 0) > 0 || adActivity === 'active' || adActivity === 'active_meta' || adActivity === 'active_google' || adActivity === 'active_both';
   const competitorsWithAds = comps.filter((c: Record<string, unknown>) => ((c.ad_count as number) || 0) > 0).length;
   let adLostLeads = 0;
   let adLossMonthly = 0;
 
-  if (!runningAds && competitorsWithAds > 0) {
+  if (!runningAds && !adsUnknown && competitorsWithAds > 0) {
     // Each competitor running ads captures ~10-15 paid leads/month you're missing
     adLostLeads = competitorsWithAds * 12;
     adLossMonthly = Math.round(adLostLeads * 0.25 * avgTicket); // 25% close rate on paid leads
@@ -213,9 +217,9 @@ async function calculateForLead(body: Record<string, unknown>) {
   // ═══ TOP FIXES ═══
   const fixes: Array<{ priority: number; fix: string }> = [];
   if (reviewGap > 20) fixes.push({ priority: reviewLossMonthly, fix: `Close the ${reviewGap}-review gap with competitors (worth ~£${reviewLossMonthly.toLocaleString()}/mo)` });
-  if (websiteScore !== null && websiteScore < 50) fixes.push({ priority: websiteLossMonthly, fix: `Website rebuild — current score ${websiteScore}/100 is losing ${bounceEstimate} of visitors (worth ~£${websiteLossMonthly.toLocaleString()}/mo)` });
+  if (websiteScore !== null && websiteScore < 50) fixes.push({ priority: websiteLossMonthly, fix: `Website rebuild — current website audit score ${websiteScore}/100 is associated with an estimated ${bounceEstimate} (worth ~£${websiteLossMonthly.toLocaleString()}/mo, editable estimate)` });
   if (!lead.has_website) fixes.push({ priority: websiteLossMonthly, fix: `Build a professional website — you are invisible to 85% of potential clients (worth ~£${websiteLossMonthly.toLocaleString()}/mo)` });
-  if (!runningAds && competitorsWithAds > 0) fixes.push({ priority: adLossMonthly, fix: `Start running ads — ${competitorsWithAds} competitors are capturing ~${adLostLeads} paid leads/month you are missing (worth ~£${adLossMonthly.toLocaleString()}/mo)` });
+  if (!runningAds && !adsUnknown && competitorsWithAds > 0) fixes.push({ priority: adLossMonthly, fix: `Start running ads — ${competitorsWithAds} competitors are capturing ~${adLostLeads} paid leads/month you are missing (worth ~£${adLossMonthly.toLocaleString()}/mo)` });
   if (!hasSocial) fixes.push({ priority: 500, fix: `Build social media presence — competitors are getting discovered through Instagram/Facebook` });
 
   fixes.sort((a, b) => b.priority - a.priority);
@@ -226,12 +230,24 @@ async function calculateForLead(body: Record<string, unknown>) {
   if (reviewGap > 50) {
     pitchHook = `Your top competitor in ${lead.city} has ${topCompetitorReviews} Google reviews to your ${theirReviews}. That ${reviewGap}-review gap is routing approximately £${reviewLossMonthly.toLocaleString()}/month in bookings to them instead of you.`;
   } else if (websiteScore !== null && websiteScore < 40) {
-    pitchHook = `Your website scores ${websiteScore}/100 on Google's speed test. That means roughly ${bounceEstimate} of visitors are leaving before the page loads. At your average treatment price, that is approximately £${websiteLossMonthly.toLocaleString()}/month in lost bookings.`;
-  } else if (!runningAds && competitorsWithAds > 0) {
+    pitchHook = `Your website audit score is ${websiteScore}/100. Using the printed visitor and conversion assumptions below, that is an editable estimate of roughly ${bounceEstimate} and approximately £${websiteLossMonthly.toLocaleString()}/month in lost bookings.`;
+  } else if (!runningAds && !adsUnknown && competitorsWithAds > 0) {
     pitchHook = `${competitorsWithAds} of your competitors in ${lead.city} are running paid ads and you are not. They are capturing approximately ${adLostLeads} leads/month that could be yours — worth roughly £${adLossMonthly.toLocaleString()}/month.`;
   } else {
-    pitchHook = `Based on our audit, ${lead.business_name} is leaving approximately £${Math.round(totalMonthly).toLocaleString()}/month on the table compared to the top competitors in ${lead.city}.`;
+    pitchHook = `Based on our audit, ${lead.business_name} has an editable estimate of approximately £${Math.round(totalMonthly).toLocaleString()}/month left on the table compared to the top competitors in ${lead.city}.`;
   }
+
+  const assumptions = [
+    `Average ticket assumed at £${avgTicket} for niche "${lead.niche || 'default'}".`,
+    `Review-gap model: every 50-review gap ≈ 6 lost bookings/month.`,
+    websiteScore !== null
+      ? `Website-loss model uses assumed monthly visitors of ${lostVisitors} and a 3% conversion rate. These visitor numbers are estimates, not measured analytics.`
+      : 'Website visitor assumptions were not applied because no audit score is stored.',
+    adsUnknown
+      ? 'Ad-gap losses were not applied because ad status is unknown / not checked.'
+      : `Ad-gap model assumes 12 paid leads per advertising competitor and a 25% close rate.`,
+    'All revenue-loss figures are editable estimates, not measured accounts.',
+  ];
 
   const result: RevenueLoss = {
     lead_id: lead.id,
@@ -269,6 +285,8 @@ async function calculateForLead(body: Record<string, unknown>) {
     loss_grade: lossGrade,
     top_3_fixes: top3,
     pitch_hook: pitchHook,
+    estimate_disclaimer: 'These revenue-loss figures are editable estimates based on the printed assumptions, not measured results or a Google speed test.',
+    assumptions,
   };
 
   // Save to lead for quick access later

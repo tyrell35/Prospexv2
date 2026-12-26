@@ -59,10 +59,10 @@ interface ApiResp {
 // ─── Meta labels ────────────────────────────────────────
 
 const strictnessMeta: Record<Strictness, { label: string; help: string; badge: string }> = {
-  strict:           { label: 'Elite',                help: '≥40 reviews · EstIdx ≥60 · Tier A device',   badge: 'bg-prospex-cyan/20 text-prospex-cyan border-prospex-cyan/40' },
-  relaxed_reviews:  { label: 'Elite (relaxed rev)',  help: '≥20 reviews · EstIdx ≥60 · Tier A device',   badge: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
-  relaxed_estidx:   { label: 'Established (relaxed est)', help: '≥40 reviews · EstIdx ≥40 · Tier A device', badge: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
-  relaxed_both:     { label: 'Emerging',             help: '≥15 reviews · EstIdx ≥40',                    badge: 'bg-prospex-dim/20 text-prospex-dim border-prospex-border' },
+  strict:           { label: 'Elite',                help: '≥40 reviews · EstIdx ≥60',   badge: 'bg-prospex-cyan/20 text-prospex-cyan border-prospex-cyan/40' },
+  relaxed_reviews:  { label: 'Elite (relaxed rev)',  help: '≥20 reviews · EstIdx ≥60',   badge: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+  relaxed_estidx:   { label: 'Established (relaxed est)', help: '≥40 reviews · EstIdx ≥40', badge: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+  relaxed_both:     { label: 'Emerging',             help: '≥15 reviews · EstIdx ≥30',                    badge: 'bg-prospex-dim/20 text-prospex-dim border-prospex-border' },
 };
 
 const templateMeta: Record<SuggestedTemplate, { label: string; emoji: string }> = {
@@ -294,9 +294,11 @@ function PickCard({ p, onPushGhl, onPersonalize, pushing, personalizing }: {
               <p><Building2 className="w-3 h-3 inline mr-1 text-prospex-dim" /> Devices: <span className="text-prospex-text">{devices.slice(0, 4).join(', ')}</span></p>
             )}
             <p className="flex items-center gap-2 flex-wrap">
-              {p.ads_active
+              {p.ads_active === true
                 ? <span className="text-prospex-green flex items-center gap-1"><Radio className="w-3 h-3" /> {p.ad_count} active ads · {p.ad_days_running ?? '?'}d</span>
-                : <span className="text-prospex-dim">💤 no active ads</span>}
+                : p.ads_active === false
+                  ? <span className="text-prospex-dim">Checked — no active ads</span>
+                  : <span className="text-prospex-dim">Ad status unknown / not checked</span>}
               {p.library_url && (
                 <a href={p.library_url} target="_blank" rel="noopener noreferrer" className="text-prospex-cyan hover:underline text-[10px] flex items-center gap-0.5">
                   Ad Library <ExternalLink className="w-2.5 h-2.5" />

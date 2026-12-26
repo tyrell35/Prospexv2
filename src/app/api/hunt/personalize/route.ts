@@ -47,7 +47,7 @@ interface LeadJoin {
 
 function locale(country: string | null): 'UK' | 'US' | 'CA' {
   const c = (country || '').toLowerCase();
-  if (c.includes('kingdom') || c === 'gb' || c === 'uk') return 'UK';
+  if (c.includes('kingdom') || c === 'gb' || c === 'uk' || c === 'england' || c === 'scotland' || c === 'wales' || c === 'northern ireland' || c.includes('england') || c.includes('scotland') || c.includes('wales')) return 'UK';
   if (c.includes('canada') || c === 'ca') return 'CA';
   return 'US';
 }

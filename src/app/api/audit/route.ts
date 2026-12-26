@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
 import { enforceRateLimit } from '@/lib/rate-limit';
+import { calculateAuditScore, pagespeedScoreFromPayload, type AuditChecks } from '@/lib/audit-score';
+import { calculateLeadScore } from '@/lib/scoring';
 
 function getKey(envKey: string): string {
   return process.env[envKey] || '';
@@ -23,6 +25,7 @@ async function crawlWebsite(url: string): Promise<string> {
       formats: ['html'],
       onlyMainContent: false,
     }),
+    signal: AbortSignal.timeout(20000),
   });
 
   if (!response.ok) {
@@ -33,34 +36,30 @@ async function crawlWebsite(url: string): Promise<string> {
   return data?.data?.html || '';
 }
 
-async function getPageSpeedScores(url: string): Promise<{ mobile: number; speed: number }> {
-  try {
-    // Mobile score
-    const mobileRes = await fetch(
-      `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance`
-    );
-    const mobileData = await mobileRes.json();
-    const mobile = Math.round((mobileData?.lighthouseResult?.categories?.performance?.score || 0) * 100);
+async function getPageSpeedScores(url: string): Promise<{ mobile: number | null; speed: number | null }> {
+  const read = async (strategy: 'mobile' | 'desktop'): Promise<number | null> => {
+    try {
+      const res = await fetch(
+        `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance`,
+        { signal: AbortSignal.timeout(20000) },
+      );
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return pagespeedScoreFromPayload(data);
+    } catch (err) {
+      console.error('PageSpeed error:', err);
+      return null;
+    }
+  };
 
-    // Desktop speed
-    const desktopRes = await fetch(
-      `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=desktop&category=performance`
-    );
-    const desktopData = await desktopRes.json();
-    const speed = Math.round((desktopData?.lighthouseResult?.categories?.performance?.score || 0) * 100);
-
-    return { mobile, speed };
-  } catch (err) {
-    console.error('PageSpeed error:', err);
-    return { mobile: 0, speed: 0 };
-  }
+  const [mobile, speed] = await Promise.all([read('mobile'), read('desktop')]);
+  return { mobile, speed };
 }
 
 function analyzeHTML(html: string) {
   const lower = html.toLowerCase();
 
   return {
-    ssl_check: true, // If we got HTML, it loaded — we check the URL separately
     has_social_media: /facebook\.com|instagram\.com|linkedin\.com|twitter\.com|x\.com/.test(lower),
     has_click_to_call: /tel:/.test(lower),
     has_video: /youtube\.com|vimeo\.com|<video/.test(lower),
@@ -71,38 +70,6 @@ function analyzeHTML(html: string) {
     has_analytics: /google-analytics|googletagmanager|gtag|ga\.js|analytics\.js|gtm\.js/.test(lower),
     has_schema: /application\/ld\+json|itemtype=.*schema\.org/.test(lower),
   };
-}
-
-function calculateAuditScore(checks: Record<string, boolean | number | null>): number {
-  let score = 100;
-  const deductions: Record<string, number> = {
-    ssl_check: 15,
-    has_social_media: 8,
-    has_click_to_call: 8,
-    has_video: 5,
-    has_chatbot: 5,
-    has_booking: 10,
-    has_meta_description: 8,
-    has_h1: 5,
-    has_analytics: 10,
-    has_schema: 6,
-  };
-
-  for (const [key, deduction] of Object.entries(deductions)) {
-    if (checks[key] === false) score -= deduction;
-  }
-
-  // Speed deductions
-  if (typeof checks.mobile_score === 'number') {
-    if (checks.mobile_score < 50) score -= 10;
-    else if (checks.mobile_score < 70) score -= 5;
-  }
-  if (typeof checks.speed_score === 'number') {
-    if (checks.speed_score < 50) score -= 10;
-    else if (checks.speed_score < 70) score -= 5;
-  }
-
-  return Math.max(0, Math.min(100, score));
 }
 
 export async function POST(request: NextRequest) {
@@ -117,7 +84,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'leadId is required' }, { status: 400 });
     }
 
-    // Get lead
     const { data: lead, error: leadError } = await supabase
       .from('leads')
       .select('*')
@@ -132,111 +98,121 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Lead has no website to audit' }, { status: 400 });
     }
 
-    // Update status to running
     await supabase.from('leads').update({ audit_status: 'running' }).eq('id', leadId);
 
-    // Ensure URL has protocol
     let websiteUrl = lead.website;
     if (!websiteUrl.startsWith('http')) {
       websiteUrl = `https://${websiteUrl}`;
     }
 
-    // Check SSL
-    let ssl_check = websiteUrl.startsWith('https');
+    const ssl_check = websiteUrl.startsWith('https');
 
-    // Crawl website
-    let htmlChecks = {
-      has_social_media: false,
-      has_click_to_call: false,
-      has_video: false,
-      has_chatbot: false,
-      has_booking: false,
-      has_meta_description: false,
-      has_h1: false,
-      has_analytics: false,
-      has_schema: false,
+    let htmlChecks: {
+      has_social_media: boolean | null;
+      has_click_to_call: boolean | null;
+      has_video: boolean | null;
+      has_chatbot: boolean | null;
+      has_booking: boolean | null;
+      has_meta_description: boolean | null;
+      has_h1: boolean | null;
+      has_analytics: boolean | null;
+      has_schema: boolean | null;
+    } = {
+      has_social_media: null,
+      has_click_to_call: null,
+      has_video: null,
+      has_chatbot: null,
+      has_booking: null,
+      has_meta_description: null,
+      has_h1: null,
+      has_analytics: null,
+      has_schema: null,
     };
+    let crawlOk = false;
 
     try {
       const html = await crawlWebsite(websiteUrl);
       if (html) {
         htmlChecks = analyzeHTML(html);
+        crawlOk = true;
       }
     } catch (err) {
       console.error('Crawl failed:', err);
     }
 
-    // Get PageSpeed scores
     const { mobile, speed } = await getPageSpeedScores(websiteUrl);
 
-    const auditData = {
+    const auditData: AuditChecks & { overall_score: number | null; crawl_ok: boolean } = {
       ssl_check,
       mobile_score: mobile,
       speed_score: speed,
       ...htmlChecks,
-      overall_score: 0,
+      overall_score: null,
+      crawl_ok: crawlOk,
     };
 
-    auditData.overall_score = calculateAuditScore(auditData);
+    // Failed crawl / PageSpeed stay unmeasured. Do not invent a 0 speed or a
+    // 65-point HTML wipeout when Firecrawl never returned a page.
+    auditData.overall_score = crawlOk || mobile != null || speed != null
+      ? calculateAuditScore(auditData)
+      : calculateAuditScore({ ssl_check });
 
-    // Save audit record
     await supabase.from('audits').insert({
       lead_id: leadId,
-      ...auditData,
+      ssl_check: auditData.ssl_check,
+      mobile_score: auditData.mobile_score,
+      speed_score: auditData.speed_score,
+      has_social_media: auditData.has_social_media,
+      has_click_to_call: auditData.has_click_to_call,
+      has_video: auditData.has_video,
+      has_chatbot: auditData.has_chatbot,
+      has_booking: auditData.has_booking,
+      has_meta_description: auditData.has_meta_description,
+      has_h1: auditData.has_h1,
+      has_analytics: auditData.has_analytics,
+      has_schema: auditData.has_schema,
+      overall_score: auditData.overall_score,
       raw_data: auditData,
     });
 
-    // Update lead with audit results
-    // Calculate lead score based on audit + contact completeness
-    let leadScore = 0;
-    // Contact completeness (20 pts)
-    if (lead.phone) leadScore += 5;
-    if (lead.email) leadScore += 10;
-    if (lead.website) leadScore += 5;
-    // Audit issues = opportunity (30 pts)
-    if (!auditData.ssl_check) leadScore += 3;
-    if (auditData.mobile_score < 50) leadScore += 3;
-    if (auditData.speed_score < 50) leadScore += 3;
-    if (!auditData.has_social_media) leadScore += 3;
-    if (!auditData.has_click_to_call) leadScore += 3;
-    if (!auditData.has_video) leadScore += 2;
-    if (!auditData.has_chatbot) leadScore += 3;
-    if (!auditData.has_booking) leadScore += 3;
-    if (!auditData.has_meta_description) leadScore += 2;
-    if (!auditData.has_h1) leadScore += 2;
-    if (!auditData.has_analytics) leadScore += 2;
-    if (!auditData.has_schema) leadScore += 1;
-    // Review quality (20 pts)
-    if (lead.google_rating && lead.google_rating < 4.0) leadScore += 10;
-    else if (lead.google_rating && lead.google_rating < 4.5) leadScore += 5;
-    if (lead.google_review_count && lead.google_review_count < 20) leadScore += 10;
-    else if (lead.google_review_count && lead.google_review_count < 50) leadScore += 5;
-
-    leadScore = Math.min(100, leadScore);
-    const grade = leadScore >= 90 ? 'A+' : leadScore >= 80 ? 'A' : leadScore >= 70 ? 'B' : leadScore >= 60 ? 'C' : leadScore >= 50 ? 'D' : 'F';
-    const priority = leadScore >= 70 ? 'hot' : leadScore >= 40 ? 'warm' : 'cold';
+    const scoreResult = calculateLeadScore({
+      email: lead.email,
+      phone: lead.phone,
+      website: lead.website,
+      instagram_url: lead.instagram_url,
+      google_rating: lead.google_rating,
+      google_review_count: lead.google_review_count,
+      audit_score: auditData.overall_score,
+      business_name: lead.business_name,
+      niche: lead.niche,
+      ad_activity: lead.ad_activity,
+    });
 
     await supabase.from('leads').update({
-      audit_status: 'complete',
+      audit_status: crawlOk || auditData.overall_score != null ? 'complete' : 'error',
       audit_score: auditData.overall_score,
       audit_data: auditData,
-      lead_score: leadScore,
-      lead_grade: grade,
-      lead_priority: priority,
+      lead_score: scoreResult.total,
+      lead_grade: scoreResult.grade,
+      lead_priority: scoreResult.priority,
       updated_at: new Date().toISOString(),
     }).eq('id', leadId);
 
-    // Log activity
     await supabase.from('activity_log').insert({
       action_type: 'audit',
-      description: `Audited ${lead.business_name} — Score: ${auditData.overall_score}/100`,
+      description: `Audited ${lead.business_name} — Score: ${auditData.overall_score ?? 'unmeasured'}/100`,
       lead_id: leadId,
     });
 
-    return NextResponse.json({ success: true, auditData, leadScore, grade, priority });
+    return NextResponse.json({
+      success: true,
+      auditData,
+      leadScore: scoreResult.total,
+      grade: scoreResult.grade,
+      priority: scoreResult.priority,
+    });
   } catch (err: any) {
     console.error('Audit error:', err);
-    // Update status to error
     if (parsedLeadId) {
       try {
         await supabase.from('leads').update({ audit_status: 'error' }).eq('id', parsedLeadId);

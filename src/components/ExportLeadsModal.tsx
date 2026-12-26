@@ -4,13 +4,14 @@ import { useEffect, useState, useMemo } from 'react';
 import { X, Download, Loader2, Check, FileText, Target, Users, AlertCircle, Building2, Mail } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
+import { buildWebRevampCsv, type WebRevampLead } from '@/lib/webrevamp-export';
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
 }
 
-type Format = 'standard' | 'meta' | 'linkedin' | 'klaviyo' | 'mailchimp' | 'activecampaign' | 'skool';
+type Format = 'standard' | 'webrevamp' | 'meta' | 'linkedin' | 'klaviyo' | 'mailchimp' | 'activecampaign' | 'skool';
 
 interface Lead {
   id: string;
@@ -30,6 +31,8 @@ interface Lead {
   lead_score: number | null;
   lead_priority: string | null;
   audit_score: number | null;
+  audit_data: Record<string, unknown> | null;
+  ad_activity: string | null;
   created_at: string;
 }
 
@@ -259,6 +262,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
   const [countries, setCountries] = useState<string[]>([]);
   const [country, setCountry] = useState<string>(''); // '' = all
   const [format, setFormat] = useState<Format>('standard');
+  const [adRunningWeakOnly, setAdRunningWeakOnly] = useState(false);
   const [matchCount, setMatchCount] = useState<number | null>(null);
   const [counting, setCounting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -269,6 +273,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
     if (!isOpen) return;
     setCountry('');
     setFormat('standard');
+    setAdRunningWeakOnly(false);
     setError(null);
   }, [isOpen]);
 
@@ -292,6 +297,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
   // Per-format filter: 'none' | 'email_or_phone' | 'email'
   const formatFilter: Record<Format, 'none' | 'email_or_phone' | 'email'> = {
     standard: 'none',
+    webrevamp: 'none',
     meta: 'email_or_phone',
     linkedin: 'email',
     klaviyo: 'email',
@@ -327,6 +333,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
   const formatMeta = useMemo(() => {
     const map: Record<Format, { name: string; help: string }> = {
       standard: { name: 'Standard CSV', help: 'All useful fields for spreadsheets, your CRM, or another tool. Includes business name, contact, scores, and metadata.' },
+      webrevamp: { name: 'WebRevamp Pro CSV', help: 'Exact WebRevamp Pro import columns, including Active Ads Proof and Top 2 Website Flaws.' },
       meta: { name: 'Meta Custom Audience', help: 'Upload to Meta Ads Manager → Audiences → Create → Custom Audience → Customer List. Meta hashes data on upload.' },
       linkedin: { name: 'LinkedIn Matched Audience', help: 'Upload to LinkedIn Campaign Manager → Audiences → Create → Upload a list. Campaign Manager hashes data on upload.' },
       klaviyo: { name: 'Klaviyo List', help: 'Upload to Klaviyo → Lists & Segments → your list → Manage members → Import contacts. Includes Source for segmentation.' },
@@ -345,7 +352,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
       const PAGE = 1000;
       let from = 0;
       const all: Lead[] = [];
-      const SELECT = 'id, business_name, niche, phone, phone_formatted, email, website, instagram_url, city, country, address, google_rating, google_review_count, source, lead_score, lead_priority, audit_score, created_at';
+      const SELECT = 'id, business_name, niche, phone, phone_formatted, email, website, instagram_url, city, country, address, google_rating, google_review_count, source, lead_score, lead_priority, audit_score, audit_data, ad_activity, created_at';
       // Pagination loop
       // eslint-disable-next-line no-constant-condition
       while (true) {
@@ -371,8 +378,59 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
         return;
       }
 
+      if (format === 'webrevamp') {
+        const ids = all.map(l => l.id);
+        const enrichByLead = new Map<string, { fb_page_url: string | null }>();
+        const intelByLead = new Map<string, { ads_active: boolean | null; ad_count: number | null; ad_days_running: number | null; library_url: string | null }>();
+        for (let i = 0; i < ids.length; i += 200) {
+          const slice = ids.slice(i, i + 200);
+          const [{ data: enrich }, { data: intel }] = await Promise.all([
+            supabase.from('hunt_enrichment').select('lead_id, fb_page_url').in('lead_id', slice),
+            supabase.from('hunt_ad_intel').select('lead_id, ads_active, ad_count, ad_days_running, library_url').in('lead_id', slice),
+          ]);
+          for (const row of enrich || []) enrichByLead.set((row as { lead_id: string }).lead_id, row as { fb_page_url: string | null });
+          for (const row of intel || []) intelByLead.set((row as { lead_id: string }).lead_id, row as { ads_active: boolean | null; ad_count: number | null; ad_days_running: number | null; library_url: string | null });
+        }
+        const mapped: WebRevampLead[] = all.map(l => {
+          const intel = intelByLead.get(l.id);
+          return {
+            business_name: l.business_name,
+            niche: l.niche,
+            city: l.city,
+            website: l.website,
+            instagram_url: l.instagram_url,
+            facebook_url: enrichByLead.get(l.id)?.fb_page_url || null,
+            phone: l.phone,
+            phone_formatted: l.phone_formatted,
+            email: l.email,
+            google_rating: l.google_rating,
+            google_review_count: l.google_review_count,
+            audit_score: l.audit_score,
+            audit_data: (l.audit_data || null) as WebRevampLead['audit_data'],
+            ads_active: intel?.ads_active ?? (l.ad_activity === 'active' ? true : l.ad_activity === 'none' ? false : null),
+            ad_activity: l.ad_activity,
+            ad_count: intel?.ad_count ?? null,
+            ad_days_running: intel?.ad_days_running ?? null,
+            library_url: intel?.library_url ?? null,
+          };
+        });
+        const csv = buildWebRevampCsv(mapped, { adRunningWeakWebsiteOnly: adRunningWeakOnly });
+        if (csv.split('\n').length <= 1) {
+          setError('No leads matched. Adjust the country filter, format, or Ad-running + Weak Website toggle and try again.');
+          setExporting(false);
+          return;
+        }
+        const datestamp = new Date().toISOString().slice(0, 10);
+        const countrySlug = country ? `-${country.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : '-all';
+        downloadCsv(csv, `prospex${countrySlug}-webrevamp-pro-${datestamp}.csv`);
+        onClose();
+        setExporting(false);
+        return;
+      }
+
       const builders: Record<Format, { build: (l: Lead[]) => string; suffix: string }> = {
         standard: { build: buildStandardCsv, suffix: 'leads' },
+        webrevamp: { build: () => '', suffix: 'webrevamp-pro' },
         meta: { build: buildMetaCsv, suffix: 'meta-custom-audience' },
         linkedin: { build: buildLinkedInCsv, suffix: 'linkedin-matched-audience' },
         klaviyo: { build: buildKlaviyoCsv, suffix: 'klaviyo' },
@@ -404,6 +462,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
       label: 'General',
       items: [
         { key: 'standard', label: 'Standard CSV', help: 'All fields — for spreadsheets / CRM', icon: FileText },
+        { key: 'webrevamp', label: 'WebRevamp Pro CSV', help: 'WebRevamp Pro import columns, including ads proof and website flaws', icon: FileText },
       ],
     },
     {
@@ -482,6 +541,21 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
               ))}
             </div>
           </div>
+
+          {format === 'webrevamp' && (
+            <label className="flex items-start gap-2 p-3 bg-prospex-bg border border-prospex-border rounded-lg cursor-pointer">
+              <input
+                type="checkbox"
+                checked={adRunningWeakOnly}
+                onChange={e => setAdRunningWeakOnly(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="text-xs font-medium text-prospex-text">Ad-running + Weak Website only</span>
+                <span className="block text-[10px] text-prospex-dim mt-0.5">Keep leads with verified active ads and a weak or missing website — the WebRevamp Pro handoff set.</span>
+              </span>
+            </label>
+          )}
 
           {/* Live count + format-specific hint */}
           <div className="p-3 bg-prospex-bg border border-prospex-border rounded-lg space-y-1">
