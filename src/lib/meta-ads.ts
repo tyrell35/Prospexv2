@@ -252,6 +252,19 @@ const JUNK_VOCAB = [
   'magazine', 'gazette', 'newspaper', 'news outlet', 'blog post', 'life magazine',
 ];
 
+export function carryAdHistory(opts: {
+  previousPageId: string | null | undefined;
+  nextPageId: string | null | undefined;
+  previousDate: string | null | undefined;
+  previousCount: number | null | undefined;
+}): { first_ever_ad_date: string | null; total_ads_all_time: number | null } {
+  const samePage = !!opts.nextPageId && !!opts.previousPageId && opts.nextPageId === opts.previousPageId;
+  return {
+    first_ever_ad_date: samePage ? opts.previousDate ?? null : null,
+    total_ads_all_time: samePage ? opts.previousCount ?? null : null,
+  };
+}
+
 export type SeedClassification = 'clinic' | 'agency' | 'junk' | 'ambiguous';
 
 export interface SeedClassificationResult {

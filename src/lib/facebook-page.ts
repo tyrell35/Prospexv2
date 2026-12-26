@@ -7,6 +7,7 @@ const RESERVED_SLUGS = new Set([
   'sharer', 'tr', 'pixel', 'plugins', 'dialog', 'photo', 'video', 'watch',
   'reel', 'reels', 'stories', 'groups', 'events', 'marketplace', 'login',
   'share', 'permalink.php', 'story.php', 'photo.php', 'watch.php',
+  'pages', 'profile.php', 'pg',
 ]);
 
 export function normalisePageName(name: string | null | undefined): string {
@@ -57,12 +58,21 @@ export function isFacebookUrl(url: string | null | undefined): boolean {
  * already contains one. Vanity URLs return null — callers may resolve those
  * separately.
  */
+export function cleanFacebookUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const cleaned = url.trim().replace(/[)\].,;:!?]+$/g, '');
+  return cleaned || null;
+}
+
 export function extractFbPageIdFromUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  const raw = url.trim();
+  const raw = cleanFacebookUrl(url);
   if (!raw) return null;
 
-  const profile = raw.match(/[?&]id=(\d{6,})/i);
+  // Pixel and share URLs also carry id=, but those are not Page IDs.
+  if (/facebook\.com\/(?:tr|sharer|plugins|dialog|pixel)\b/i.test(raw)) return null;
+
+  const profile = raw.match(/profile\.php\?[^#]*\bid=(\d{6,})/i);
   if (profile) return profile[1];
 
   const pagesPath = raw.match(/facebook\.com\/pages\/(?:[^/?#]+\/)?(\d{6,})/i);
@@ -82,9 +92,10 @@ export function extractFbPageIdFromUrl(url: string | null | undefined): string |
 }
 
 export function facebookSlugFromUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
+  const raw = cleanFacebookUrl(url);
+  if (!raw) return null;
   try {
-    const u = new URL(url.startsWith('http') ? url : `https://${url}`);
+    const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
     if (!FB_HOST_RE.test(u.hostname.replace(/^www\./, '').replace(/^m\./, ''))) return null;
     const parts = u.pathname.split('/').filter(Boolean);
     if (parts.length === 0) return null;
@@ -97,6 +108,31 @@ export function facebookSlugFromUrl(url: string | null | undefined): string | nu
   } catch {
     return null;
   }
+}
+
+/**
+ * Pick a clinic Facebook page from HTML. Pixel, share, and watch URLs are
+ * ignored so a later vanity or profile.php link can still be used.
+ */
+export function pickFacebookPageFromHtml(html: string): { fb_page_url: string | null; fb_page_id: string | null } {
+  let fb_page_url: string | null = null;
+  const fbUrls = html.match(/(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/[^\s"'<>]+/gi) || [];
+  for (const matched of fbUrls) {
+    const raw = cleanFacebookUrl(matched);
+    if (!raw) continue;
+    const numeric = extractFbPageIdFromUrl(raw);
+    if (numeric) {
+      return {
+        fb_page_id: numeric,
+        fb_page_url: raw.startsWith('http') ? raw : `https://${raw}`,
+      };
+    }
+    const slug = facebookSlugFromUrl(raw);
+    if (slug && !fb_page_url) {
+      fb_page_url = `https://facebook.com/${slug}`;
+    }
+  }
+  return { fb_page_url, fb_page_id: null };
 }
 
 export function extractPageIdFromHtml(html: string): string | null {

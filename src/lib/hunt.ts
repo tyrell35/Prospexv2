@@ -2,7 +2,7 @@
 // Server-only — never import from a client component.
 
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { extractFbPageIdFromUrl, extractPageIdFromHtml } from '@/lib/facebook-page';
+import { extractPageIdFromHtml, pickFacebookPageFromHtml } from '@/lib/facebook-page';
 import { isoCountry as isoCountryShared } from '@/lib/country';
 
 // ─── Types ──────────────────────────────────────────────
@@ -171,35 +171,14 @@ export function extractContacts(html: string): ContactExtractionResult {
   // Prefer a Facebook page URL over embedded IDs, which can belong to a pixel
   // or plugin. Skip non-page paths so a watch/groups link cannot hide a
   // profile.php page ID.
-  const NON_PAGE_SLUGS = new Set([
-    'sharer', 'tr', 'pixel', 'plugins', 'dialog', 'photo', 'video', 'watch',
-    'groups', 'events', 'reel', 'reels', 'stories', 'marketplace', 'login',
-    'share', 'pages', 'profile.php', 'permalink.php', 'story.php',
-  ]);
-  let fb_page_url: string | null = null;
-  let fb_page_id: string | null = null;
-  const fbUrls = html.match(/(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/[^\s"'<>]+/gi) || [];
-  for (const raw of fbUrls) {
-    const numeric = extractFbPageIdFromUrl(raw);
-    if (numeric) {
-      fb_page_id = numeric;
-      fb_page_url = raw.startsWith('http') ? raw : `https://${raw}`;
-      break;
-    }
-    try {
-      const parsed = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
-      const slug = parsed.pathname.split('/').filter(Boolean)[0];
-      if (slug && !NON_PAGE_SLUGS.has(slug.toLowerCase()) && !fb_page_url) {
-        fb_page_url = `https://facebook.com/${slug}`;
-      }
-    } catch {
-      // Ignore malformed Facebook URLs.
-    }
-  }
+  const picked = pickFacebookPageFromHtml(html);
+  let fb_page_url = picked.fb_page_url;
+  let fb_page_id = picked.fb_page_id;
   if (!fb_page_url) {
     const fb = html.match(FB_URL_RE);
-    if (fb && !NON_PAGE_SLUGS.has(fb[1].toLowerCase())) {
-      fb_page_url = `https://facebook.com/${fb[1]}`;
+    const slug = fb?.[1]?.replace(/[)\].,;:!?]+$/g, '') || '';
+    if (slug && !['sharer','tr','pixel','plugins','dialog','photo','video','watch','groups','events','pg','pages'].includes(slug.toLowerCase())) {
+      fb_page_url = `https://facebook.com/${slug}`;
     }
   }
   // Leave fb_page_id empty when we only have a vanity URL so enrich can resolve it.

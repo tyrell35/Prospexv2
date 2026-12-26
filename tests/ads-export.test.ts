@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractFbPageIdFromUrl, pageNamesMatch } from '../src/lib/facebook-page.ts';
-import { adActivityFromMetaStatus, summariseAds } from '../src/lib/meta-ads.ts';
+import { extractFbPageIdFromUrl, facebookSlugFromUrl, pageNamesMatch, pickFacebookPageFromHtml } from '../src/lib/facebook-page.ts';
+import { adActivityFromMetaStatus, carryAdHistory, summariseAds } from '../src/lib/meta-ads.ts';
 import { metaCountryCode } from '../src/lib/country.ts';
 import {
   WEBREVAMP_CSV_HEADERS,
@@ -16,6 +16,47 @@ describe('Facebook page ID resolution', () => {
     assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/pages/Harley-Dental/112233445566'), '112233445566');
     assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/harleydental'), null);
     assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/profile.php?id=123456789012'), '123456789012');
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/tr?id=123456789012'), null);
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/ClinicName)'), null);
+    assert.equal(facebookSlugFromUrl('https://www.facebook.com/pg/ClinicName'), 'ClinicName');
+    assert.equal(facebookSlugFromUrl('facebook.com/ClinicName)'), 'ClinicName');
+  });
+
+  it('ignores pixel IDs, trailing punctuation, and pg prefixes when picking a page', () => {
+    const pixelThenPage = pickFacebookPageFromHtml(
+      'pixel https://www.facebook.com/tr?id=123456789012 then https://www.facebook.com/HarleyDentalClinic',
+    );
+    assert.equal(pixelThenPage.fb_page_id, null);
+    assert.equal(pixelThenPage.fb_page_url, 'https://facebook.com/HarleyDentalClinic');
+
+    const punctuated = pickFacebookPageFromHtml('Visit facebook.com/ClinicName) or https://www.facebook.com/ClinicName');
+    assert.equal(punctuated.fb_page_url, 'https://facebook.com/ClinicName');
+
+    const pg = pickFacebookPageFromHtml('https://www.facebook.com/pg/ClinicName');
+    assert.equal(pg.fb_page_url, 'https://facebook.com/ClinicName');
+  });
+});
+
+describe('ad history carry-forward', () => {
+  it('keeps history only when the Facebook page ID is unchanged', () => {
+    assert.deepEqual(
+      carryAdHistory({
+        previousPageId: '111111111111',
+        nextPageId: '111111111111',
+        previousDate: '2020-01-01',
+        previousCount: 12,
+      }),
+      { first_ever_ad_date: '2020-01-01', total_ads_all_time: 12 },
+    );
+    assert.deepEqual(
+      carryAdHistory({
+        previousPageId: '111111111111',
+        nextPageId: '222222222222',
+        previousDate: '2020-01-01',
+        previousCount: 12,
+      }),
+      { first_ever_ad_date: null, total_ads_all_time: null },
+    );
   });
 });
 
