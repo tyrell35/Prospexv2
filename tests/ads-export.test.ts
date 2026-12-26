@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractFbPageIdFromUrl, pageNamesMatch } from '../src/lib/facebook-page.ts';
-import { adActivityFromMetaStatus } from '../src/lib/meta-ads.ts';
+import { adActivityFromMetaStatus, summariseAds } from '../src/lib/meta-ads.ts';
 import { metaCountryCode } from '../src/lib/country.ts';
 import {
   WEBREVAMP_CSV_HEADERS,
@@ -32,6 +32,19 @@ describe('page-name verified Meta fallback', () => {
     assert.equal(pageNamesMatch('Harley Dental Ltd', 'Harley Dental'), true);
     assert.equal(pageNamesMatch('Harley Dental', 'Unrelated Aesthetics Clinic'), false);
     assert.equal(pageNamesMatch('Harley Dental', 'Dental Marketing Agency'), false);
+  });
+});
+
+describe('ad history summary', () => {
+  it('does not invent first_ever_ad_date when history was not loaded', () => {
+    const summary = summariseAds(
+      [{ page_id: '123456789012', ad_delivery_start_time: '2026-01-01T00:00:00+0000' }],
+      null,
+      '123456789012',
+    );
+    assert.equal(summary.ads_active, true);
+    assert.equal(summary.first_ever_ad_date, null);
+    assert.equal(summary.total_ads_all_time, null);
   });
 });
 

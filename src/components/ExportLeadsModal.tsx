@@ -335,8 +335,17 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
           const batch = (data || []) as Array<{ id: string; website: string | null; audit_score: number | null; ad_activity: string | null }>;
           const ids = batch.map(l => l.id);
           const intelByLead = new Map<string, boolean | null>();
-          if (ids.length > 0) {
-            const { data: intel } = await supabase.from('hunt_ad_intel').select('lead_id, ads_active').in('lead_id', ids);
+          for (let i = 0; i < ids.length; i += 200) {
+            const slice = ids.slice(i, i + 200);
+            const { data: intel, error: intelErr } = await supabase.from('hunt_ad_intel').select('lead_id, ads_active').in('lead_id', slice);
+            if (intelErr) {
+              if (!cancelled) {
+                setError(intelErr.message);
+                setMatchCount(0);
+                setCounting(false);
+              }
+              return;
+            }
             for (const row of intel || []) {
               intelByLead.set((row as { lead_id: string }).lead_id, (row as { ads_active: boolean | null }).ads_active);
             }
@@ -436,10 +445,11 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
         const intelByLead = new Map<string, { ads_active: boolean | null; ad_count: number | null; ad_days_running: number | null; library_url: string | null }>();
         for (let i = 0; i < ids.length; i += 200) {
           const slice = ids.slice(i, i + 200);
-          const [{ data: enrich }, { data: intel }] = await Promise.all([
+          const [{ data: enrich, error: enrichErr }, { data: intel, error: intelErr }] = await Promise.all([
             supabase.from('hunt_enrichment').select('lead_id, fb_page_url').in('lead_id', slice),
             supabase.from('hunt_ad_intel').select('lead_id, ads_active, ad_count, ad_days_running, library_url').in('lead_id', slice),
           ]);
+          if (enrichErr || intelErr) throw new Error((enrichErr || intelErr)!.message);
           for (const row of enrich || []) enrichByLead.set((row as { lead_id: string }).lead_id, row as { fb_page_url: string | null });
           for (const row of intel || []) intelByLead.set((row as { lead_id: string }).lead_id, row as { ads_active: boolean | null; ad_count: number | null; ad_days_running: number | null; library_url: string | null });
         }

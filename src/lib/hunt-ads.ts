@@ -55,8 +55,9 @@ export async function qualifyLeadAds(input: HuntAdCheckInput): Promise<HuntAdChe
       return unknownResult(input.lead_id, active.status, pageId);
     }
     const all = active.ads.length > 0 ? await fetchAllAdsByPageId(pageId, country, 100) : { status: 'ok' as const, ads: [] };
-    // Keep a confirmed active-ad result even if the all-status history lookup fails.
-    const history = all.status === 'ok' ? all.ads : active.ads;
+    // Keep a confirmed active-ad result even if history lookup fails, but do not
+    // invent first_ever_ad_date / total_ads_all_time from the current ads alone.
+    const history = all.status === 'ok' ? all.ads : null;
     const summary = summariseAds(active.ads, history, pageId);
     return {
       lead_id: input.lead_id,
@@ -90,7 +91,7 @@ export async function qualifyLeadAds(input: HuntAdCheckInput): Promise<HuntAdChe
 
   pageId = fallback.page_id;
   const all = await fetchAllAdsByPageId(pageId, country, 100);
-  const history = all.status === 'ok' ? all.ads : fallback.ads;
+  const history = all.status === 'ok' ? all.ads : null;
   const summary = summariseAds(fallback.ads, history, pageId);
   return {
     lead_id: input.lead_id,

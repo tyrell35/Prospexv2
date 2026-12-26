@@ -173,10 +173,10 @@ export interface AdSummary {
   ad_platforms: string[];
   library_url: string | null;
   first_ever_ad_date: string | null;
-  total_ads_all_time: number;
+  total_ads_all_time: number | null;
 }
 
-export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdSummary {
+export function summariseAds(active: AdRow[], all: AdRow[] | null, pageId: string): AdSummary {
   const platforms = new Set<string>();
   let earliest: string | null = null;
   for (const a of active) {
@@ -195,9 +195,11 @@ export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdS
   }));
 
   let firstEver: string | null = null;
-  for (const a of all) {
-    const start = a.ad_delivery_start_time || a.ad_creation_time;
-    if (start && (!firstEver || start < firstEver)) firstEver = start;
+  if (all) {
+    for (const a of all) {
+      const start = a.ad_delivery_start_time || a.ad_creation_time;
+      if (start && (!firstEver || start < firstEver)) firstEver = start;
+    }
   }
 
   return {
@@ -209,7 +211,7 @@ export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdS
     ad_platforms: Array.from(platforms),
     library_url: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&view_all_page_id=${pageId}`,
     first_ever_ad_date: firstEver ? firstEver.slice(0, 10) : null,
-    total_ads_all_time: all.length,
+    total_ads_all_time: all ? all.length : null,
   };
 }
 

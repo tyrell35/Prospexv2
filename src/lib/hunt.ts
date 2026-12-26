@@ -168,26 +168,28 @@ export function extractContacts(html: string): ContactExtractionResult {
     instagram_handle = ig[1];
   }
 
-  // Facebook page — grab the first plausible page URL and try to extract a numeric ID separately
+  // Prefer an embedded page ID or vanity page URL over a profile.php link,
+  // which may belong to a founder or plugin rather than the clinic page.
   let fb_page_url: string | null = null;
-  let fb_page_id: string | null = null;
-  const profile = html.match(FB_PROFILE_RE);
-  if (profile) {
-    fb_page_id = profile[1];
-    fb_page_url = `https://facebook.com/profile.php?id=${profile[1]}`;
-  } else {
-    const fb = html.match(FB_URL_RE);
-    if (fb) {
-      const slug = fb[1];
-      if (!['sharer','tr','pixel','plugins','dialog','photo','video','profile.php'].includes(slug.toLowerCase())) {
-        fb_page_url = `https://facebook.com/${slug}`;
-      }
-    }
-  }
-  fb_page_id = fb_page_id || extractFbPageIdFromUrl(fb_page_url) || extractPageIdFromHtml(html);
+  let fb_page_id: string | null = extractPageIdFromHtml(html);
   if (!fb_page_id) {
     const fbId = html.match(FB_PAGE_ID_RE);
     if (fbId) fb_page_id = fbId[1];
+  }
+  const fb = html.match(FB_URL_RE);
+  if (fb) {
+    const slug = fb[1];
+    if (!['sharer','tr','pixel','plugins','dialog','photo','video','profile.php'].includes(slug.toLowerCase())) {
+      fb_page_url = `https://facebook.com/${slug}`;
+    }
+  }
+  if (!fb_page_id) fb_page_id = extractFbPageIdFromUrl(fb_page_url);
+  if (!fb_page_url && !fb_page_id) {
+    const profile = html.match(FB_PROFILE_RE);
+    if (profile) {
+      fb_page_id = profile[1];
+      fb_page_url = `https://facebook.com/profile.php?id=${profile[1]}`;
+    }
   }
 
   return { email, phone, instagram_handle, fb_page_url, fb_page_id };
