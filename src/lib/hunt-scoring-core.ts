@@ -153,6 +153,7 @@ export function establishmentIndex(input: {
   isUK: boolean;
   first_ever_ad_date: string | null;
   ads_checked?: boolean;
+  ads_active?: boolean | null;
   incorporation_date: string | null;
   domain_created: string | null;
   google_review_count: number | null;
@@ -168,7 +169,10 @@ export function establishmentIndex(input: {
 
   const signals: Array<{ value: number; weight: number }> = [];
 
-  const adHistoryAvailable = !!input.first_ever_ad_date || input.ads_checked === true;
+  // A confirmed active-ad check with no first-ever date means history was not
+  // measured. Do not treat that as zero advertising history.
+  const adHistoryAvailable = !!input.first_ever_ad_date
+    || (input.ads_checked === true && input.ads_active !== true);
   if (adHistoryAvailable) {
     signals.push({
       value: bucketAdvertisingHistory(daysSince(input.first_ever_ad_date)),
@@ -233,6 +237,7 @@ export function computeHuntScore(input: HuntScoreInput): HuntScoreComputation {
     isUK,
     first_ever_ad_date: input.first_ever_ad_date ?? null,
     ads_checked: adsChecked,
+    ads_active: input.ads_active ?? null,
     incorporation_date: input.incorporation_date ?? null,
     domain_created: input.domain_created ?? null,
     google_review_count: input.google_review_count ?? null,

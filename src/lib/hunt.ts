@@ -168,22 +168,48 @@ export function extractContacts(html: string): ContactExtractionResult {
     instagram_handle = ig[1];
   }
 
-  // Prefer an embedded page ID or vanity page URL over a profile.php link,
-  // which may belong to a founder or plugin rather than the clinic page.
+  // Prefer a Facebook page URL over embedded IDs, which can belong to a pixel
+  // or plugin. Skip non-page paths so a watch/groups link cannot hide a
+  // profile.php page ID.
+  const NON_PAGE_SLUGS = new Set([
+    'sharer', 'tr', 'pixel', 'plugins', 'dialog', 'photo', 'video', 'watch',
+    'groups', 'events', 'reel', 'reels', 'stories', 'marketplace', 'login',
+    'share', 'pages', 'profile.php', 'permalink.php', 'story.php',
+  ]);
   let fb_page_url: string | null = null;
-  let fb_page_id: string | null = extractPageIdFromHtml(html);
-  if (!fb_page_id) {
-    const fbId = html.match(FB_PAGE_ID_RE);
-    if (fbId) fb_page_id = fbId[1];
-  }
-  const fb = html.match(FB_URL_RE);
-  if (fb) {
-    const slug = fb[1];
-    if (!['sharer','tr','pixel','plugins','dialog','photo','video','profile.php'].includes(slug.toLowerCase())) {
-      fb_page_url = `https://facebook.com/${slug}`;
+  let fb_page_id: string | null = null;
+  const fbUrls = html.match(/(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/[^\s"'<>]+/gi) || [];
+  for (const raw of fbUrls) {
+    const numeric = extractFbPageIdFromUrl(raw);
+    if (numeric) {
+      fb_page_id = numeric;
+      fb_page_url = raw.startsWith('http') ? raw : `https://${raw}`;
+      break;
+    }
+    try {
+      const parsed = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+      const slug = parsed.pathname.split('/').filter(Boolean)[0];
+      if (slug && !NON_PAGE_SLUGS.has(slug.toLowerCase()) && !fb_page_url) {
+        fb_page_url = `https://facebook.com/${slug}`;
+      }
+    } catch {
+      // Ignore malformed Facebook URLs.
     }
   }
-  if (!fb_page_id) fb_page_id = extractFbPageIdFromUrl(fb_page_url);
+  if (!fb_page_url) {
+    const fb = html.match(FB_URL_RE);
+    if (fb && !NON_PAGE_SLUGS.has(fb[1].toLowerCase())) {
+      fb_page_url = `https://facebook.com/${fb[1]}`;
+    }
+  }
+  // Leave fb_page_id empty when we only have a vanity URL so enrich can resolve it.
+  if (!fb_page_id && !fb_page_url) {
+    fb_page_id = extractPageIdFromHtml(html);
+    if (!fb_page_id) {
+      const fbId = html.match(FB_PAGE_ID_RE);
+      if (fbId) fb_page_id = fbId[1];
+    }
+  }
   if (!fb_page_url && !fb_page_id) {
     const profile = html.match(FB_PROFILE_RE);
     if (profile) {

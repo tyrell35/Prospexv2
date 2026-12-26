@@ -133,6 +133,13 @@ export async function persistLeadAdCheck(result: HuntAdCheckResult, businessName
     updated_at: now,
   }).eq('id', result.lead_id);
 
+  const { data: existingIntel } = await supabaseAdmin
+    .from('hunt_ad_intel')
+    .select('first_ever_ad_date, total_ads_all_time')
+    .eq('lead_id', result.lead_id)
+    .maybeSingle();
+  const previous = (existingIntel || {}) as { first_ever_ad_date: string | null; total_ads_all_time: number | null };
+
   if (result.status !== 'ok' || !result.summary) {
     await supabaseAdmin.from('hunt_ad_intel').upsert({
       lead_id: result.lead_id,
@@ -145,8 +152,8 @@ export async function persistLeadAdCheck(result: HuntAdCheckResult, businessName
       library_url: result.page_id
         ? `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&view_all_page_id=${result.page_id}`
         : null,
-      first_ever_ad_date: null,
-      total_ads_all_time: null,
+      first_ever_ad_date: previous.first_ever_ad_date ?? null,
+      total_ads_all_time: previous.total_ads_all_time ?? null,
       checked_at: now,
     }, { onConflict: 'lead_id' });
     return;
@@ -162,8 +169,8 @@ export async function persistLeadAdCheck(result: HuntAdCheckResult, businessName
     ad_copy_samples: summary.ad_copy_samples,
     ad_platforms: summary.ad_platforms,
     library_url: summary.library_url,
-    first_ever_ad_date: summary.first_ever_ad_date,
-    total_ads_all_time: summary.total_ads_all_time,
+    first_ever_ad_date: summary.first_ever_ad_date ?? previous.first_ever_ad_date ?? null,
+    total_ads_all_time: summary.total_ads_all_time ?? previous.total_ads_all_time ?? null,
     checked_at: now,
   }, { onConflict: 'lead_id' });
 

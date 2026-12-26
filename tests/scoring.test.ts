@@ -123,6 +123,20 @@ describe('hunt scoring', () => {
     assert.equal(failed.total_score, ok.total_score);
   });
 
+  it('does not treat missing ad history as zero when active ads are confirmed', () => {
+    const idx = establishmentIndex({
+      isUK: true,
+      first_ever_ad_date: null,
+      ads_checked: true,
+      ads_active: true,
+      incorporation_date: null,
+      domain_created: null,
+      google_review_count: 120,
+      multi_location: false,
+    });
+    assert.ok(idx >= 30, `active ads without history should not zero the UK index, got ${idx}`);
+  });
+
   it('re-normalises UK establishment weights when ads and Companies House are unchecked', () => {
     const idx = establishmentIndex({
       isUK: true,
