@@ -15,7 +15,7 @@ export interface LeadCardInput {
   booking_system: string | null;
   google_review_count: number | null;
   google_rating: number | null;
-  ads_active: boolean;
+  ads_active: boolean | null;
   ad_count: number;
   ad_days_running: number | null;
   library_url: string | null;
@@ -43,9 +43,11 @@ function formatCard(l: LeadCardInput): { text: string; blocks: unknown[] } {
     : l.google_review_count
       ? `${l.google_review_count} reviews`
       : 'no reviews';
-  const adsLine = l.ads_active
+  const adsLine = l.ads_active === true
     ? `✅ ${l.ad_count} active, ${l.ad_days_running ?? '?'}d running${l.library_url ? ` → <${l.library_url}|Ad Library>` : ''}`
-    : '❌ no active ads';
+    : l.ads_active === false
+      ? 'Checked — no active ads'
+      : 'Ad status unknown / not checked';
   const contactBits: string[] = [];
   if (l.email) contactBits.push(l.email);
   if (l.phone) contactBits.push(l.phone);

@@ -3,7 +3,7 @@
 // treats a missing token or failed Meta call as "not running ads".
 
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { isoCountry } from '@/lib/country';
+import { metaCountryCode } from '@/lib/country';
 import { extractFbPageIdFromUrl, resolveFacebookPageId } from '@/lib/facebook-page';
 import {
   adActivityFromMetaStatus,
@@ -46,7 +46,7 @@ export async function resolveLeadPageId(input: {
 }
 
 export async function qualifyLeadAds(input: HuntAdCheckInput): Promise<HuntAdCheckResult> {
-  const country = isoCountry(input.country) || 'GB';
+  const country = metaCountryCode(input.country);
   let pageId = await resolveLeadPageId(input);
 
   if (pageId) {
@@ -55,10 +55,9 @@ export async function qualifyLeadAds(input: HuntAdCheckInput): Promise<HuntAdChe
       return unknownResult(input.lead_id, active.status, pageId);
     }
     const all = active.ads.length > 0 ? await fetchAllAdsByPageId(pageId, country, 100) : { status: 'ok' as const, ads: [] };
-    if (all.status !== 'ok') {
-      return unknownResult(input.lead_id, all.status, pageId);
-    }
-    const summary = summariseAds(active.ads, all.ads, pageId);
+    // Keep a confirmed active-ad result even if the all-status history lookup fails.
+    const history = all.status === 'ok' ? all.ads : active.ads;
+    const summary = summariseAds(active.ads, history, pageId);
     return {
       lead_id: input.lead_id,
       status: 'ok',
@@ -76,25 +75,23 @@ export async function qualifyLeadAds(input: HuntAdCheckInput): Promise<HuntAdChe
     return unknownResult(input.lead_id, fallback.status, null);
   }
   if (!fallback.page_id) {
-    // Search succeeded but no page_name match — we checked and did not verify ads.
+    // A keyword search with no verified page_name match is not proof of no ads.
     return {
       lead_id: input.lead_id,
       status: 'ok',
-      ad_activity: 'none',
-      ads_active: false,
-      ad_count: 0,
+      ad_activity: 'unknown',
+      ads_active: null,
+      ad_count: null,
       ad_days_running: null,
       page_id: null,
-      summary: summariseAds([], [], 'unknown'),
+      summary: null,
     };
   }
 
   pageId = fallback.page_id;
   const all = await fetchAllAdsByPageId(pageId, country, 100);
-  if (all.status !== 'ok') {
-    return unknownResult(input.lead_id, all.status, pageId);
-  }
-  const summary = summariseAds(fallback.ads, all.ads, pageId);
+  const history = all.status === 'ok' ? all.ads : fallback.ads;
+  const summary = summariseAds(fallback.ads, history, pageId);
   return {
     lead_id: input.lead_id,
     status: 'ok',

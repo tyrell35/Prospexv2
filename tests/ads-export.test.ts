@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractFbPageIdFromUrl, pageNamesMatch } from '../src/lib/facebook-page.ts';
 import { adActivityFromMetaStatus } from '../src/lib/meta-ads.ts';
+import { metaCountryCode } from '../src/lib/country.ts';
 import {
   WEBREVAMP_CSV_HEADERS,
   buildWebRevampCsv,
@@ -14,6 +15,15 @@ describe('Facebook page ID resolution', () => {
     assert.equal(extractFbPageIdFromUrl('https://facebook.com/profile.php?id=998877665544'), '998877665544');
     assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/pages/Harley-Dental/112233445566'), '112233445566');
     assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/harleydental'), null);
+    assert.equal(extractFbPageIdFromUrl('https://www.facebook.com/profile.php?id=123456789012'), '123456789012');
+  });
+});
+
+describe('Meta country codes', () => {
+  it('never sends an unmapped country label to Meta', () => {
+    assert.equal(metaCountryCode('United Kingdom'), 'GB');
+    assert.equal(metaCountryCode('Deutschland'), 'GB');
+    assert.equal(metaCountryCode('US'), 'US');
   });
 });
 

@@ -151,11 +151,11 @@ export async function POST(request: NextRequest) {
       crawl_ok: crawlOk,
     };
 
-    // Failed crawl / PageSpeed stay unmeasured. Do not invent a 0 speed or a
-    // 65-point HTML wipeout when Firecrawl never returned a page.
+    // Failed crawl / PageSpeed stay unmeasured. Do not invent a 0 speed, a
+    // 65-point HTML wipeout, or a near-perfect SSL-only score.
     auditData.overall_score = crawlOk || mobile != null || speed != null
       ? calculateAuditScore(auditData)
-      : calculateAuditScore({ ssl_check });
+      : null;
 
     await supabase.from('audits').insert({
       lead_id: leadId,
@@ -189,7 +189,7 @@ export async function POST(request: NextRequest) {
     });
 
     await supabase.from('leads').update({
-      audit_status: crawlOk || auditData.overall_score != null ? 'complete' : 'error',
+      audit_status: auditData.overall_score != null ? 'complete' : 'error',
       audit_score: auditData.overall_score,
       audit_data: auditData,
       lead_score: scoreResult.total,

@@ -146,6 +146,10 @@ describe('UK country detection', () => {
   it('does not treat Ireland as UK', () => {
     assert.equal(isUKCountry('Ireland'), false);
   });
+  it('does not treat New England or New South Wales as UK', () => {
+    assert.equal(isUKCountry('New England'), false);
+    assert.equal(isUKCountry('New South Wales'), false);
+  });
 });
 
 describe('audit failure handling', () => {

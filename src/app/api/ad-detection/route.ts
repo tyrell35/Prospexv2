@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
-import { isoCountry, isUKCountry } from '@/lib/country';
+import { metaCountryCode } from '@/lib/country';
 import { pageNamesMatch } from '@/lib/facebook-page';
 
 // ═══════════════════════════════════════════════════════════════
@@ -137,7 +137,7 @@ async function checkMetaAds(businessName: string, country: string): Promise<AdDe
     return result;
   }
 
-  const countryCode = isoCountry(country) || (isUKCountry(country) ? 'GB' : 'GB');
+  const countryCode = metaCountryCode(country);
 
   try {
     const searchTerm = encodeURIComponent(businessName);
@@ -186,11 +186,7 @@ async function checkMetaAds(businessName: string, country: string): Promise<AdDe
     result.platforms = Array.from(allPlatforms);
     result.ads_preview = previews;
 
-    // Check for more results (paging)
-    if (data?.paging?.next) {
-      // There are more ads — get total count
-      result.active_count = Math.max(ads.length, 10); // At least 10+
-    }
+    // Keep the verified page-name count. Unfiltered paging must not inflate it.
 
     return result;
   } catch (err: unknown) {
@@ -344,10 +340,10 @@ function determineOverallStatus(
     // Has pixels but no confirmed active ads
     return { status: 'pixel_only', confidence: 'medium' };
   }
-  if (meta.checked || google.checked) {
-    // We checked and found nothing
-    return { status: 'none', confidence: meta.checked && google.checked ? 'high' : 'medium' };
+  if (meta.checked && google.checked) {
+    return { status: 'none', confidence: 'high' };
   }
+  // A failed or skipped Meta/Google check is not proof the business is not advertising.
   return { status: 'unknown', confidence: 'low' };
 }
 

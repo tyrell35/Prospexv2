@@ -11,8 +11,7 @@ import {
 import { qualifyLeadAds, persistLeadAdCheck } from '@/lib/hunt-ads';
 import { scoreLead } from '@/lib/hunt-scoring';
 import { postLeadCard, postText } from '@/lib/hunt-slack';
-import { isoCountry } from '@/lib/hunt';
-import { isUKCountry } from '@/lib/country';
+import { isUKCountry, metaCountryCode } from '@/lib/country';
 import { extractFbPageIdFromUrl, resolveFacebookPageId } from '@/lib/facebook-page';
 
 // ═══════════════════════════════════════════════════════
@@ -119,7 +118,7 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
     }, { onConflict: 'lead_id' });
 
     // ─── ad-check ───────────────────────────
-    const country = isoCountry(lead.country) || 'GB';
+    const country = metaCountryCode(lead.country);
     const adCheck = await qualifyLeadAds({
       lead_id: lead.id,
       business_name: lead.business_name,
@@ -182,7 +181,7 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
           booking_system: e.booking_system,
           google_review_count: lead.google_review_count,
           google_rating: lead.google_rating,
-          ads_active: !!i.ads_active,
+          ads_active: i.ads_active ?? null,
           ad_count: i.ad_count || 0,
           ad_days_running: i.ad_days_running,
           library_url: i.library_url,

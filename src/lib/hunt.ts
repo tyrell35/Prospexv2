@@ -137,7 +137,8 @@ export interface ContactExtractionResult {
 const EMAIL_RE = /[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/i;
 const PHONE_RE = /(\+?\d[\d\s().\-]{7,})/;
 const INSTA_RE = /(?:https?:\/\/)?(?:www\.)?instagram\.com\/([a-zA-Z0-9_.]{1,30})(?!\/(?:p|reel|explore))/i;
-const FB_URL_RE = /(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/(?:profile\.php\?id=\d+|pg\/|pages\/[^/]+\/)?([A-Za-z0-9.\-?=]{3,})/i;
+const FB_URL_RE = /(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/(?:pg\/|pages\/[^/]+\/)?([A-Za-z0-9.\-]{3,})/i;
+const FB_PROFILE_RE = /(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/profile\.php\?[^"'<\s]*id=(\d{6,})/i;
 const FB_PAGE_ID_RE = /(?:page_id|pageID)["'\s:=]+(\d{6,})/i;
 
 const BAD_EMAIL_HOSTS = ['sentry.io','wixpress','schema.org','googleapis','cloudflare','w3.org','example.com'];
@@ -169,14 +170,21 @@ export function extractContacts(html: string): ContactExtractionResult {
 
   // Facebook page — grab the first plausible page URL and try to extract a numeric ID separately
   let fb_page_url: string | null = null;
-  const fb = html.match(FB_URL_RE);
-  if (fb) {
-    const slug = fb[1];
-    if (!['sharer','tr','pixel','plugins','dialog','photo','video'].includes(slug.toLowerCase())) {
-      fb_page_url = `https://facebook.com/${slug}`;
+  let fb_page_id: string | null = null;
+  const profile = html.match(FB_PROFILE_RE);
+  if (profile) {
+    fb_page_id = profile[1];
+    fb_page_url = `https://facebook.com/profile.php?id=${profile[1]}`;
+  } else {
+    const fb = html.match(FB_URL_RE);
+    if (fb) {
+      const slug = fb[1];
+      if (!['sharer','tr','pixel','plugins','dialog','photo','video','profile.php'].includes(slug.toLowerCase())) {
+        fb_page_url = `https://facebook.com/${slug}`;
+      }
     }
   }
-  let fb_page_id: string | null = extractFbPageIdFromUrl(fb_page_url) || extractPageIdFromHtml(html);
+  fb_page_id = fb_page_id || extractFbPageIdFromUrl(fb_page_url) || extractPageIdFromHtml(html);
   if (!fb_page_id) {
     const fbId = html.match(FB_PAGE_ID_RE);
     if (fbId) fb_page_id = fbId[1];

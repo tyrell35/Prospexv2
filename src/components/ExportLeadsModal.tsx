@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { X, Download, Loader2, Check, FileText, Target, Users, AlertCircle, Building2, Mail } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
-import { buildWebRevampCsv, type WebRevampLead } from '@/lib/webrevamp-export';
+import { buildWebRevampCsv, isAdRunningWeakWebsite, type WebRevampLead } from '@/lib/webrevamp-export';
 
 interface Props {
   isOpen: boolean;
@@ -306,12 +306,64 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
     skool: 'email',
   };
 
-  // Live match count whenever country/format changes
+  // Live match count whenever country/format/WebRevamp filter changes
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setCounting(true);
     (async () => {
+      if (format === 'webrevamp' && adRunningWeakOnly) {
+        const PAGE = 1000;
+        let from = 0;
+        let matched = 0;
+        while (true) {
+          let q = supabase
+            .from('leads')
+            .select('id, website, audit_score, ad_activity')
+            .order('created_at', { ascending: false })
+            .range(from, from + PAGE - 1);
+          if (country) q = q.eq('country', country);
+          const { data, error: err } = await q;
+          if (err) {
+            if (!cancelled) {
+              setError(err.message);
+              setMatchCount(0);
+              setCounting(false);
+            }
+            return;
+          }
+          const batch = (data || []) as Array<{ id: string; website: string | null; audit_score: number | null; ad_activity: string | null }>;
+          const ids = batch.map(l => l.id);
+          const intelByLead = new Map<string, boolean | null>();
+          if (ids.length > 0) {
+            const { data: intel } = await supabase.from('hunt_ad_intel').select('lead_id, ads_active').in('lead_id', ids);
+            for (const row of intel || []) {
+              intelByLead.set((row as { lead_id: string }).lead_id, (row as { ads_active: boolean | null }).ads_active);
+            }
+          }
+          for (const lead of batch) {
+            const adsActive = intelByLead.has(lead.id)
+              ? intelByLead.get(lead.id) ?? null
+              : lead.ad_activity === 'active' ? true : lead.ad_activity === 'none' ? false : null;
+            if (isAdRunningWeakWebsite({
+              business_name: '',
+              website: lead.website,
+              audit_score: lead.audit_score,
+              ads_active: adsActive,
+              ad_activity: lead.ad_activity,
+            })) matched += 1;
+          }
+          if (batch.length < PAGE) break;
+          from += PAGE;
+          if (from > 50000) break;
+        }
+        if (!cancelled) {
+          setMatchCount(matched);
+          setCounting(false);
+        }
+        return;
+      }
+
       let q = supabase.from('leads').select('id', { count: 'exact', head: true });
       if (country) q = q.eq('country', country);
       const filter = formatFilter[format];
@@ -328,7 +380,7 @@ export default function ExportLeadsModal({ isOpen, onClose }: Props) {
     })();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, country, format]);
+  }, [isOpen, country, format, adRunningWeakOnly]);
 
   const formatMeta = useMemo(() => {
     const map: Record<Format, { name: string; help: string }> = {

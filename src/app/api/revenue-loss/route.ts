@@ -242,7 +242,9 @@ async function calculateForLead(body: Record<string, unknown>) {
     `Review-gap model: every 50-review gap ≈ 6 lost bookings/month.`,
     websiteScore !== null
       ? `Website-loss model uses assumed monthly visitors of ${lostVisitors} and a 3% conversion rate. These visitor numbers are estimates, not measured analytics.`
-      : 'Website visitor assumptions were not applied because no audit score is stored.',
+      : (!lead.has_website || !lead.website)
+        ? `No-website model assumes ${lostVisitors} monthly visitors and a 5% conversion rate. These visitor numbers are estimates, not measured analytics.`
+        : 'Website visitor assumptions were not applied because no audit score is stored.',
     adsUnknown
       ? 'Ad-gap losses were not applied because ad status is unknown / not checked.'
       : `Ad-gap model assumes 12 paid leads per advertising competitor and a 25% close rate.`,

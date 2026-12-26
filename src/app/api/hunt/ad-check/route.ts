@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
-import { isoCountry } from '@/lib/hunt';
+import { metaCountryCode } from '@/lib/country';
 import { qualifyLeadAds, persistLeadAdCheck } from '@/lib/hunt-ads';
 import { metaAdLibraryToken } from '@/lib/meta-ads';
 
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
 
   for (const lead of candidates) {
     const en = enrichmentOf(lead);
-    const country = isoCountry(lead.country) || 'GB';
+    const country = metaCountryCode(lead.country);
     const checked = await qualifyLeadAds({
       lead_id: lead.id,
       business_name: lead.business_name,
