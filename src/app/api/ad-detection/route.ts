@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { authOr401 } from "@/lib/api-auth";
+import { metaCountryCode } from '@/lib/country';
+import { pageNamesMatch } from '@/lib/facebook-page';
 
 // ═══════════════════════════════════════════════════════════════
 // AD DETECTION ENGINE — 3-Layer Intelligence
@@ -135,20 +137,7 @@ async function checkMetaAds(businessName: string, country: string): Promise<AdDe
     return result;
   }
 
-  // Map country names to ISO codes
-  const countryMap: Record<string, string> = {
-    'United Kingdom': 'GB',
-    'United States': 'US',
-    'Canada': 'CA',
-    'Australia': 'AU',
-    'Ireland': 'IE',
-    'Germany': 'DE',
-    'France': 'FR',
-    'Spain': 'ES',
-    'Italy': 'IT',
-    'Netherlands': 'NL',
-  };
-  const countryCode = countryMap[country] || 'GB';
+  const countryCode = metaCountryCode(country);
 
   try {
     const searchTerm = encodeURIComponent(businessName);
@@ -166,7 +155,14 @@ async function checkMetaAds(businessName: string, country: string): Promise<AdDe
     const data = await res.json();
     result.checked = true;
 
-    const ads = data?.data || [];
+    const ads = ((data?.data || []) as Array<{
+      id?: string;
+      page_name?: string;
+      publisher_platforms?: string[];
+      ad_delivery_start_time?: string;
+      ad_creative_bodies?: string[];
+      ad_creative_link_titles?: string[];
+    }>).filter(ad => pageNamesMatch(businessName, ad.page_name));
     result.active_count = ads.length;
     result.running = ads.length > 0;
 
@@ -190,11 +186,7 @@ async function checkMetaAds(businessName: string, country: string): Promise<AdDe
     result.platforms = Array.from(allPlatforms);
     result.ads_preview = previews;
 
-    // Check for more results (paging)
-    if (data?.paging?.next) {
-      // There are more ads — get total count
-      result.active_count = Math.max(ads.length, 10); // At least 10+
-    }
+    // Keep the verified page-name count. Unfiltered paging must not inflate it.
 
     return result;
   } catch (err: unknown) {
@@ -348,10 +340,10 @@ function determineOverallStatus(
     // Has pixels but no confirmed active ads
     return { status: 'pixel_only', confidence: 'medium' };
   }
-  if (meta.checked || google.checked) {
-    // We checked and found nothing
-    return { status: 'none', confidence: meta.checked && google.checked ? 'high' : 'medium' };
+  if (meta.checked && google.checked) {
+    return { status: 'none', confidence: 'high' };
   }
+  // A failed or skipped Meta/Google check is not proof the business is not advertising.
   return { status: 'unknown', confidence: 'low' };
 }
 
@@ -529,7 +521,7 @@ async function detectAdsForLead(body: Record<string, unknown>) {
   await supabase.from('leads').update({
     ad_detection_data: adDetectionData,
     ad_activity: status === 'active_both' || status === 'active_meta' || status === 'active_google'
-      ? 'active' : status === 'pixel_only' ? 'pixel_only' : 'none',
+      ? 'active' : status === 'pixel_only' ? 'pixel_only' : status === 'unknown' ? 'unknown' : 'none',
   }).eq('id', lead_id as string);
 
   return NextResponse.json({

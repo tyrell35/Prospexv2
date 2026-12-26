@@ -104,6 +104,8 @@ export default function LeadDetailPage() {
     review_gap: { gap: number };
     website_losses: { website_score: number | null };
     ad_gap: { competitors_running_ads: number };
+    estimate_disclaimer?: string;
+    assumptions?: string[];
   } | null>(null);
   const [calcLoading, setCalcLoading] = useState(false);
 
@@ -758,13 +760,24 @@ export default function LeadDetailPage() {
               </div>
               <div className="p-2 bg-prospex-bg rounded">
                 <p className="text-blue-400 font-mono font-bold">{revenueLoss.website_losses.website_score ?? '—'}/100</p>
-                <p className="text-prospex-dim">Website Score</p>
+                <p className="text-prospex-dim">Website audit</p>
               </div>
               <div className="p-2 bg-prospex-bg rounded">
                 <p className="text-purple-400 font-mono font-bold">{revenueLoss.ad_gap.competitors_running_ads}</p>
                 <p className="text-prospex-dim">Comps Running Ads</p>
               </div>
             </div>
+            {revenueLoss.estimate_disclaimer && (
+              <p className="text-[10px] text-amber-400 leading-relaxed">{revenueLoss.estimate_disclaimer}</p>
+            )}
+            {revenueLoss.assumptions && revenueLoss.assumptions.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-[10px] text-prospex-dim uppercase font-mono">Printed assumptions:</p>
+                {revenueLoss.assumptions.map((line, i) => (
+                  <p key={i} className="text-[10px] text-prospex-muted">• {line}</p>
+                ))}
+              </div>
+            )}
           </div>
         )}
         {!revenueLoss && !calcLoading && (

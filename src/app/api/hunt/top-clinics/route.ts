@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
+import { isUKCountry } from '@/lib/country';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/top-clinics
@@ -58,26 +59,25 @@ interface Row {
 interface Criteria {
   min_reviews: number;
   min_est_idx: number;
-  require_tier_a: boolean;
   include_agency: boolean;
 }
 
-const STRICT: Criteria = { min_reviews: 40, min_est_idx: 60, require_tier_a: true, include_agency: false };
-const RELAX_1: Criteria = { min_reviews: 20, min_est_idx: 60, require_tier_a: true, include_agency: false };
-const RELAX_2: Criteria = { min_reviews: 40, min_est_idx: 40, require_tier_a: true, include_agency: false };
-const RELAX_3: Criteria = { min_reviews: 15, min_est_idx: 40, require_tier_a: false, include_agency: false };
+// Aesthetic devices are an optional bonus in scoring, never a gate.
+// Dentists and other high-ticket clinics qualify on establishment + ads + site.
+const STRICT: Criteria = { min_reviews: 40, min_est_idx: 60, include_agency: false };
+const RELAX_1: Criteria = { min_reviews: 20, min_est_idx: 60, include_agency: false };
+const RELAX_2: Criteria = { min_reviews: 40, min_est_idx: 40, include_agency: false };
+const RELAX_3: Criteria = { min_reviews: 15, min_est_idx: 30, include_agency: false };
 
 function passes(row: Omit<Row, 'strictness' | 'suggested_template'>, c: Criteria): boolean {
   const reviews = row.google_review_count || 0;
   const estIdx = row.establishment_index ?? 0;
-  const tierA = row.tier_a_count || 0;
   const cs = (row.company_status || '').toLowerCase();
   // UK hard rule: dissolved / liquidation companies excluded
   if (cs && cs !== 'active') return false;
   if (row.has_other_agency && !c.include_agency) return false;
   if (reviews < c.min_reviews) return false;
   if (estIdx < c.min_est_idx) return false;
-  if (c.require_tier_a && tierA < 1) return false;
   return true;
 }
 
@@ -193,7 +193,7 @@ export async function GET(request: NextRequest) {
     .filter(r => {
       if (country === 'all') return true;
       const c = (r.country || '').toLowerCase();
-      if (country === 'GB') return c.includes('kingdom') || c === 'gb' || c === 'uk';
+      if (country === 'GB') return isUKCountry(r.country);
       if (country === 'US') return c.includes('states') || c === 'us' || c === 'usa';
       if (country === 'CA') return c.includes('canada') || c === 'ca';
       return true;

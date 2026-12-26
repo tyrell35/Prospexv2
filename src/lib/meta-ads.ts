@@ -1,6 +1,11 @@
 // Meta Ads Library client — thin wrapper over graph.facebook.com/ads_archive.
 // Supports both Mode 1 (search_terms) and Mode 2 (search_page_ids).
 // Server-only.
+//
+// Missing tokens and failed/rate-limited calls return a non-ok status.
+// Callers must record unknown / not_checked — never "not running ads".
+
+import { pageNamesMatch } from './facebook-page';
 
 const GRAPH_VERSION = 'v21.0';
 
@@ -19,6 +24,14 @@ export interface AdRow {
   languages?: string[];
 }
 
+export type MetaLookupStatus = 'ok' | 'missing_token' | 'rate_limited' | 'error';
+
+export interface MetaAdsFetch {
+  status: MetaLookupStatus;
+  ads: AdRow[];
+  error?: string;
+}
+
 const AD_FIELDS = [
   'id', 'page_id', 'page_name',
   'ad_creative_link_titles', 'ad_creative_bodies',
@@ -27,11 +40,7 @@ const AD_FIELDS = [
   'publisher_platforms', 'currency', 'languages',
 ].join(',');
 
-// Standardise on the same env var name the rest of the codebase already uses
-// (ad-detection, ad-library, market-analysis, ad-intelligence). Falls back to
-// META_ACCESS_TOKEN (ad-detection also does this) and finally to the older
-// META_ADS_TOKEN name for backward compatibility if it was set earlier.
-function token(): string | null {
+export function metaAdLibraryToken(): string | null {
   return (
     process.env.META_AD_LIBRARY_TOKEN ||
     process.env.META_ACCESS_TOKEN ||
@@ -40,13 +49,25 @@ function token(): string | null {
   );
 }
 
+function token(): string | null {
+  return metaAdLibraryToken();
+}
+
+export function adActivityFromMetaStatus(
+  status: MetaLookupStatus,
+  adsActive: boolean | null,
+): 'active' | 'none' | 'unknown' | 'not_checked' {
+  if (status === 'missing_token') return 'not_checked';
+  if (status !== 'ok') return 'unknown';
+  if (adsActive === true) return 'active';
+  if (adsActive === false) return 'none';
+  return 'unknown';
+}
+
 /**
  * Fetch active-status ads for a specific FB page id (Mode 2 — qualification).
- * Returns [] if no token, so callers can gracefully record ads_active=false.
  */
-export async function fetchActiveAdsByPageId(pageId: string, country = 'GB', limit = 25): Promise<AdRow[]> {
-  const t = token();
-  if (!t) return [];
+export async function fetchActiveAdsByPageId(pageId: string, country = 'GB', limit = 25): Promise<MetaAdsFetch> {
   return fetchAdsArchive({ params: { search_page_ids: `["${pageId}"]`, ad_reached_countries: `["${country}"]`, ad_active_status: 'ACTIVE' }, limit });
 }
 
@@ -54,9 +75,7 @@ export async function fetchActiveAdsByPageId(pageId: string, country = 'GB', lim
  * Fetch all-status ads for a specific FB page id (used for first_ever_ad_date
  * and total_ads_all_time — Section 11.3 establishment inputs).
  */
-export async function fetchAllAdsByPageId(pageId: string, country = 'GB', limit = 100): Promise<AdRow[]> {
-  const t = token();
-  if (!t) return [];
+export async function fetchAllAdsByPageId(pageId: string, country = 'GB', limit = 100): Promise<MetaAdsFetch> {
   return fetchAdsArchive({ params: { search_page_ids: `["${pageId}"]`, ad_reached_countries: `["${country}"]`, ad_active_status: 'ALL' }, limit });
 }
 
@@ -64,9 +83,7 @@ export async function fetchAllAdsByPageId(pageId: string, country = 'GB', limit 
  * Search ads by keyword (Mode 1 — seed hunts). Every returned page is a
  * clinic-or-noise candidate.
  */
-export async function searchAdsByKeyword(term: string, country = 'GB', limit = 50): Promise<AdRow[]> {
-  const t = token();
-  if (!t) return [];
+export async function searchAdsByKeyword(term: string, country = 'GB', limit = 50): Promise<MetaAdsFetch> {
   return fetchAdsArchive({
     params: {
       search_terms: `"${term}"`,
@@ -77,14 +94,33 @@ export async function searchAdsByKeyword(term: string, country = 'GB', limit = 5
   });
 }
 
+/**
+ * Keyword search that only keeps ads whose page_name matches the business.
+ * Unrelated hits are dropped.
+ */
+export async function searchAdsByVerifiedPageName(
+  businessName: string,
+  country = 'GB',
+  limit = 50,
+): Promise<MetaAdsFetch & { page_id: string | null; page_name: string | null }> {
+  const result = await searchAdsByKeyword(businessName, country, limit);
+  if (result.status !== 'ok') {
+    return { ...result, page_id: null, page_name: null };
+  }
+  const matched = result.ads.filter(ad => pageNamesMatch(businessName, ad.page_name));
+  const page_id = matched[0]?.page_id || null;
+  const page_name = matched[0]?.page_name || null;
+  return { status: 'ok', ads: matched, page_id, page_name };
+}
+
 // ─── Core fetcher with pagination ───────────────────────
 
-async function fetchAdsArchive({ params, limit }: {
+export async function fetchAdsArchive({ params, limit }: {
   params: Record<string, string>;
   limit: number;
-}): Promise<AdRow[]> {
+}): Promise<MetaAdsFetch> {
   const t = token();
-  if (!t) return [];
+  if (!t) return { status: 'missing_token', ads: [], error: 'META_AD_LIBRARY_TOKEN not configured' };
   const all: AdRow[] = [];
   const pageSize = Math.min(50, limit);
   let nextCursor: string | null = null;
@@ -101,19 +137,29 @@ async function fetchAdsArchive({ params, limit }: {
     let res: Response;
     try {
       res = await fetch(`${base}?${q.toString()}`, { signal: AbortSignal.timeout(15000) });
-    } catch {
-      break;
+    } catch (err) {
+      return { status: 'error', ads: [], error: err instanceof Error ? err.message : 'Meta Ad Library request failed' };
     }
-    if (!res.ok) break;
+    if (res.status === 429) {
+      return { status: 'rate_limited', ads: [], error: 'Meta Ad Library rate limited' };
+    }
+    if (!res.ok) {
+      return { status: 'error', ads: [], error: `Meta Ad Library HTTP ${res.status}` };
+    }
     const data = await res.json().catch(() => null);
-    if (!data) break;
+    if (!data) return { status: 'error', ads: [], error: 'Meta Ad Library returned invalid JSON' };
+    if (data.error) {
+      const code = data.error.code;
+      const status: MetaLookupStatus = code === 4 || code === 17 || code === 32 || code === 613 ? 'rate_limited' : 'error';
+      return { status, ads: [], error: data.error.message || 'Meta Ad Library error' };
+    }
     const items = (data.data || []) as AdRow[];
     all.push(...items);
     if (items.length < pageSize) break;
     nextCursor = data.paging?.cursors?.after || null;
     if (!nextCursor) break;
   }
-  return all.slice(0, limit);
+  return { status: 'ok', ads: all.slice(0, limit) };
 }
 
 // ─── Derive summary stats used by hunt_ad_intel ────────
@@ -127,10 +173,10 @@ export interface AdSummary {
   ad_platforms: string[];
   library_url: string | null;
   first_ever_ad_date: string | null;
-  total_ads_all_time: number;
+  total_ads_all_time: number | null;
 }
 
-export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdSummary {
+export function summariseAds(active: AdRow[], all: AdRow[] | null, pageId: string): AdSummary {
   const platforms = new Set<string>();
   let earliest: string | null = null;
   for (const a of active) {
@@ -149,9 +195,11 @@ export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdS
   }));
 
   let firstEver: string | null = null;
-  for (const a of all) {
-    const start = a.ad_delivery_start_time || a.ad_creation_time;
-    if (start && (!firstEver || start < firstEver)) firstEver = start;
+  if (all) {
+    for (const a of all) {
+      const start = a.ad_delivery_start_time || a.ad_creation_time;
+      if (start && (!firstEver || start < firstEver)) firstEver = start;
+    }
   }
 
   return {
@@ -163,7 +211,7 @@ export function summariseAds(active: AdRow[], all: AdRow[], pageId: string): AdS
     ad_platforms: Array.from(platforms),
     library_url: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&view_all_page_id=${pageId}`,
     first_ever_ad_date: firstEver ? firstEver.slice(0, 10) : null,
-    total_ads_all_time: all.length,
+    total_ads_all_time: all ? all.length : null,
   };
 }
 
@@ -176,7 +224,8 @@ const CLINIC_VOCAB = [
   'med spa', 'medi-spa', 'cosmetic', 'cosmetics', 'dermatology', 'dermatologist',
   'anti-ageing', 'anti-aging', 'rejuvenation', 'rejuvination', 'facial',
   'injectables', 'botox', 'filler', 'lipo', 'sculpt', 'contour', 'body',
-  'spa', 'wellness', 'esthetics',
+  'spa', 'wellness', 'esthetics', 'dentist', 'dental', 'orthodont',
+  'implant', 'veneer', 'physio', 'physiotherapy', 'hair transplant',
 ];
 
 // Agency vocab — pages hunting for clinics as customers
@@ -203,6 +252,21 @@ const JUNK_VOCAB = [
   'magazine', 'gazette', 'newspaper', 'news outlet', 'blog post', 'life magazine',
 ];
 
+export function carryAdHistory(opts: {
+  previousPageId: string | null | undefined;
+  nextPageId: string | null | undefined;
+  previousDate: string | null | undefined;
+  previousCount: number | null | undefined;
+}): { first_ever_ad_date: string | null; total_ads_all_time: number | null } {
+  // Drop history only when both page IDs are known and they differ.
+  // A missing ID is not proof the clinic page changed.
+  const pageChanged = !!opts.nextPageId && !!opts.previousPageId && opts.nextPageId !== opts.previousPageId;
+  return {
+    first_ever_ad_date: pageChanged ? null : opts.previousDate ?? null,
+    total_ads_all_time: pageChanged ? null : opts.previousCount ?? null,
+  };
+}
+
 export type SeedClassification = 'clinic' | 'agency' | 'junk' | 'ambiguous';
 
 export interface SeedClassificationResult {
@@ -212,16 +276,6 @@ export interface SeedClassificationResult {
 
 /**
  * Classify a Meta Ad Library search result page.
- * Returns:
- *  - classification:
- *      'clinic'    → likely a real clinic prospect
- *      'agency'    → other agency chasing the same market (competitor_watch)
- *      'junk'      → product / publisher / course — drop
- *      'ambiguous' → send to review queue for human decision
- *  - currency_mismatch: true when the ad ran in a different currency than the
- *    hunt country expects. Meta's currency field is unreliable for country
- *    decisions (a US-billed ad account can run UK-targeted ads), so this is a
- *    soft warning flag only — the row is still ingested for human review.
  */
 export function classifySeedResult(input: {
   page_name?: string | null;
@@ -256,4 +310,3 @@ export function classifySeedResult(input: {
 
   return { classification, currency_mismatch };
 }
-

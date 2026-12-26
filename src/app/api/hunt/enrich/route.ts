@@ -6,6 +6,8 @@ import {
   loadDeviceKeywords, loadBookingFingerprints,
   domainFromUrl, lookupCompaniesHouse, lookupDomainCreated,
 } from '@/lib/hunt';
+import { isUKCountry } from '@/lib/country';
+import { extractFbPageIdFromUrl, resolveFacebookPageId } from '@/lib/facebook-page';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/enrich
@@ -92,8 +94,13 @@ export async function POST(request: NextRequest) {
     const contacts = extractContacts(combined);
 
     // Establishment lookups — best-effort, tolerate failures
-    const isUK = (lead.country || '').toLowerCase().includes('kingdom') || (lead.country || '').toLowerCase() === 'gb' || (lead.country || '').toLowerCase() === 'uk';
+    const isUK = isUKCountry(lead.country);
     const ch = isUK ? await lookupCompaniesHouse(lead.business_name) : null;
+
+    let fbPageId = contacts.fb_page_id || extractFbPageIdFromUrl(contacts.fb_page_url);
+    if (!fbPageId && contacts.fb_page_url) {
+      fbPageId = await resolveFacebookPageId(contacts.fb_page_url);
+    }
 
     const domain = domainFromUrl(fetched.final_url || website);
     const domain_created = domain ? await lookupDomainCreated(domain) : null;
@@ -115,7 +122,7 @@ export async function POST(request: NextRequest) {
       email_found: contacts.email,
       phone_found: contacts.phone,
       fb_page_url: contacts.fb_page_url,
-      fb_page_id: contacts.fb_page_id,
+      fb_page_id: fbPageId,
       companies_house_number: ch?.company_number ?? null,
       incorporation_date: ch?.date_of_creation ?? null,
       company_status: ch?.company_status ?? null,

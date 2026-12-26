@@ -2,6 +2,8 @@
 // Server-only — never import from a client component.
 
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import { extractPageIdFromHtml, pickFacebookPageFromHtml } from '@/lib/facebook-page';
+import { isoCountry as isoCountryShared } from '@/lib/country';
 
 // ─── Types ──────────────────────────────────────────────
 
@@ -136,6 +138,7 @@ const EMAIL_RE = /[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/i;
 const PHONE_RE = /(\+?\d[\d\s().\-]{7,})/;
 const INSTA_RE = /(?:https?:\/\/)?(?:www\.)?instagram\.com\/([a-zA-Z0-9_.]{1,30})(?!\/(?:p|reel|explore))/i;
 const FB_URL_RE = /(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/(?:pg\/|pages\/[^/]+\/)?([A-Za-z0-9.\-]{3,})/i;
+const FB_PROFILE_RE = /(?:https?:\/\/)?(?:www\.|m\.)?facebook\.com\/profile\.php\?[^"'<\s]*id=(\d{6,})/i;
 const FB_PAGE_ID_RE = /(?:page_id|pageID)["'\s:=]+(\d{6,})/i;
 
 const BAD_EMAIL_HOSTS = ['sentry.io','wixpress','schema.org','googleapis','cloudflare','w3.org','example.com'];
@@ -165,18 +168,34 @@ export function extractContacts(html: string): ContactExtractionResult {
     instagram_handle = ig[1];
   }
 
-  // Facebook page — grab the first plausible page URL and try to extract a numeric ID separately
-  let fb_page_url: string | null = null;
-  const fb = html.match(FB_URL_RE);
-  if (fb) {
-    const slug = fb[1];
-    if (!['sharer','tr','pixel','plugins','dialog','photo','video'].includes(slug.toLowerCase())) {
+  // Prefer a Facebook page URL over embedded IDs, which can belong to a pixel
+  // or plugin. Skip non-page paths so a watch/groups link cannot hide a
+  // profile.php page ID.
+  const picked = pickFacebookPageFromHtml(html);
+  let fb_page_url = picked.fb_page_url;
+  let fb_page_id = picked.fb_page_id;
+  if (!fb_page_url) {
+    const fb = html.match(FB_URL_RE);
+    const slug = fb?.[1]?.replace(/[)\].,;:!?]+$/g, '') || '';
+    if (slug && !['sharer','tr','pixel','plugins','dialog','photo','video','watch','groups','events','pg','pages'].includes(slug.toLowerCase())) {
       fb_page_url = `https://facebook.com/${slug}`;
     }
   }
-  let fb_page_id: string | null = null;
-  const fbId = html.match(FB_PAGE_ID_RE);
-  if (fbId) fb_page_id = fbId[1];
+  // Leave fb_page_id empty when we only have a vanity URL so enrich can resolve it.
+  if (!fb_page_id && !fb_page_url) {
+    fb_page_id = extractPageIdFromHtml(html);
+    if (!fb_page_id) {
+      const fbId = html.match(FB_PAGE_ID_RE);
+      if (fbId) fb_page_id = fbId[1];
+    }
+  }
+  if (!fb_page_url && !fb_page_id) {
+    const profile = html.match(FB_PROFILE_RE);
+    if (profile) {
+      fb_page_id = profile[1];
+      fb_page_url = `https://facebook.com/profile.php?id=${profile[1]}`;
+    }
+  }
 
   return { email, phone, instagram_handle, fb_page_url, fb_page_id };
 }
@@ -277,15 +296,8 @@ export async function lookupDomainCreated(domain: string): Promise<string | null
 
 // ─── Country-to-ISO helper (Meta / LinkedIn friendly) ───
 
-const COUNTRY_TO_ISO: Record<string, string> = {
-  'united kingdom': 'GB', uk: 'GB', 'great britain': 'GB', england: 'GB',
-  scotland: 'GB', wales: 'GB', 'northern ireland': 'GB',
-  'united states': 'US', usa: 'US', us: 'US',
-  canada: 'CA', australia: 'AU', ireland: 'IE',
-  germany: 'DE', france: 'FR', spain: 'ES', italy: 'IT',
-  netherlands: 'NL', 'new zealand': 'NZ',
-};
 export function isoCountry(country: string | null | undefined): string | null {
-  if (!country) return null;
-  return COUNTRY_TO_ISO[country.toLowerCase().trim()] || country;
+  return isoCountryShared(country);
 }
+
+export { isUKCountry } from '@/lib/country';

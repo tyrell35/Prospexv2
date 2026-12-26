@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOrCronOr401 } from '@/lib/api-auth';
+import { isUKCountry } from '@/lib/country';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/personalize
@@ -47,7 +48,7 @@ interface LeadJoin {
 
 function locale(country: string | null): 'UK' | 'US' | 'CA' {
   const c = (country || '').toLowerCase();
-  if (c.includes('kingdom') || c === 'gb' || c === 'uk') return 'UK';
+  if (isUKCountry(country)) return 'UK';
   if (c.includes('canada') || c === 'ca') return 'CA';
   return 'US';
 }
@@ -87,7 +88,8 @@ function buildPrompt(lead: LeadJoin, channel: 'instagram_dm' | 'email' | 'sms', 
   const devices = (lead.enrich?.devices_found || []);
   const topDevice = devices[0] || null;
   const tierA = lead.enrich?.tier_a_count || 0;
-  const activeAds = lead.intel?.ads_active || false;
+  const adsKnown = lead.intel?.ads_active === true || lead.intel?.ads_active === false;
+  const activeAds = lead.intel?.ads_active === true;
   const adDays = lead.intel?.ad_days_running || 0;
   const adCount = lead.intel?.ad_count || 0;
   const adSamples = (lead.intel?.ad_copy_samples as Array<{ title?: string; body?: string }> | null) || [];
@@ -100,7 +102,7 @@ function buildPrompt(lead: LeadJoin, channel: 'instagram_dm' | 'email' | 'sms', 
     angleHint = 'The clinic is running GHL/leadconnectorhq — likely already has an agency. Angle: switch pitch, lead with a specific result, never criticise the incumbent.';
   } else if (activeAds && adDays >= 60) {
     angleHint = `Ads have been live for ${adDays} days (${adCount} active). Angle: improvement on what they're already spending — mention their live ad and point to a specific gap (retargeting, offer angle, funnel step, creative fatigue). Use one ad copy sample if useful: ${JSON.stringify(adSamples.slice(0, 1))}`;
-  } else if (tierA >= 1 && !activeAds) {
+  } else if (tierA >= 1 && adsKnown && !activeAds) {
     angleHint = `They own a Tier A device (${topDevice}) but aren't running Meta ads. Angle: unused capacity — a high-capital machine with no paid traffic behind it is the gap.`;
   } else if (activeAds) {
     angleHint = `Ads recently active (${adDays}d, ${adCount} live). Angle: improvement — mention the ad and one specific optimisation opportunity.`;
@@ -129,7 +131,7 @@ City: ${lead.city || 'unknown'}, ${loc}
 Devices detected on site: ${devices.length > 0 ? devices.join(', ') : 'none detected'}
 Booking system: ${booking}
 Google reviews: ${reviews}
-Ads currently active on Meta: ${activeAds ? `yes — ${adCount} live, oldest ${adDays} days` : 'no'}
+Ads currently active on Meta: ${!adsKnown ? 'unknown / not checked' : activeAds ? `yes — ${adCount} live, oldest ${adDays} days` : 'no'}
 ${otherAgency ? 'FLAG: has_other_agency (GHL/LeadConnector detected)' : ''}
 
 ANGLE:

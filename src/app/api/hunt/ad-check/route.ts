@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { authOr401 } from '@/lib/api-auth';
-import { fetchActiveAdsByPageId, fetchAllAdsByPageId, summariseAds } from '@/lib/meta-ads';
-import { isoCountry } from '@/lib/hunt';
+import { metaCountryCode } from '@/lib/country';
+import { qualifyLeadAds, persistLeadAdCheck } from '@/lib/hunt-ads';
+import { metaAdLibraryToken } from '@/lib/meta-ads';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/ad-check
 // Mode 2: per-lead ad qualification via Meta Ad Library.
-// Requires the lead to have a fb_page_id in hunt_enrichment (populated by
-// /api/hunt/enrich). Writes hunt_ad_intel and snapshots ad_snapshots.
-// If META_AD_LIBRARY_TOKEN is not set, records ads_active=false with a warning.
+// Resolves numeric Page IDs from stored IDs or Facebook URLs, then falls
+// back to a page-name-verified Ad Library search. Missing tokens and failed
+// Meta calls are recorded as unknown / not_checked — never "not running ads".
 // ═══════════════════════════════════════════════════════
 
 interface AdCheckRequest {
@@ -22,7 +23,13 @@ interface LeadJoin {
   id: string;
   business_name: string;
   country: string | null;
-  hunt_enrichment: { fb_page_id: string | null; fb_page_url: string | null } | null;
+  hunt_enrichment: { fb_page_id: string | null; fb_page_url: string | null } | Array<{ fb_page_id: string | null; fb_page_url: string | null }> | null;
+}
+
+function enrichmentOf(lead: LeadJoin): { fb_page_id: string | null; fb_page_url: string | null } | null {
+  const raw = lead.hunt_enrichment;
+  if (!raw) return null;
+  return Array.isArray(raw) ? raw[0] || null : raw;
 }
 
 export async function POST(request: NextRequest) {
@@ -32,9 +39,8 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as AdCheckRequest;
   const limit = Math.min(100, body.limit || 20);
   const refetch = !!body.refetch;
-  const hasToken = !!(process.env.META_AD_LIBRARY_TOKEN || process.env.META_ACCESS_TOKEN || process.env.META_ADS_TOKEN);
+  const hasToken = !!metaAdLibraryToken();
 
-  // Load leads that have an fb_page_id
   let leadQuery = supabaseAdmin
     .from('leads')
     .select('id, business_name, country, hunt_enrichment:hunt_enrichment(fb_page_id, fb_page_url)')
@@ -45,16 +51,27 @@ export async function POST(request: NextRequest) {
   const { data: rawLeads } = await leadQuery;
   const leads = (rawLeads || []) as unknown as LeadJoin[];
 
-  const candidates = leads.filter(l => l.hunt_enrichment?.fb_page_id).slice(0, limit);
+  // Include leads with a stored Page ID, a Facebook URL, or a business name
+  // that can be verified against Ad Library page_name.
+  const candidates = leads
+    .filter(l => {
+      const en = enrichmentOf(l);
+      return !!(en?.fb_page_id || en?.fb_page_url || l.business_name);
+    })
+    .slice(0, limit);
 
   if (!refetch) {
     const ids = candidates.map(l => l.id);
     if (ids.length > 0) {
       const { data: existing } = await supabaseAdmin
         .from('hunt_ad_intel')
-        .select('lead_id')
+        .select('lead_id, ads_active')
         .in('lead_id', ids);
-      const skipSet = new Set((existing || []).map(r => (r as { lead_id: string }).lead_id));
+      const skipSet = new Set(
+        (existing || [])
+          .filter(r => (r as { ads_active: boolean | null }).ads_active === true || (r as { ads_active: boolean | null }).ads_active === false)
+          .map(r => (r as { lead_id: string }).lead_id),
+      );
       const filtered = candidates.filter(l => !skipSet.has(l.id));
       candidates.splice(0, candidates.length, ...filtered);
     }
@@ -65,55 +82,37 @@ export async function POST(request: NextRequest) {
       success: true,
       processed: 0,
       message: leads.length === 0
-        ? 'No leads have an fb_page_id yet — run /api/hunt/enrich first.'
-        : 'All matching leads already have hunt_ad_intel; use refetch=true to re-run.',
+        ? 'No leads available for ad-check.'
+        : 'All matching leads already have a completed hunt_ad_intel check; use refetch=true to re-run.',
       token_configured: hasToken,
     });
   }
 
-  const results: Array<{ lead_id: string; ads_active: boolean; ad_count: number; ad_days_running: number | null }> = [];
-  const now = new Date().toISOString();
+  const results: Array<{
+    lead_id: string;
+    ads_active: boolean | null;
+    ad_count: number | null;
+    ad_days_running: number | null;
+    ad_activity: string;
+  }> = [];
 
   for (const lead of candidates) {
-    const pageId = lead.hunt_enrichment!.fb_page_id!;
-    const country = isoCountry(lead.country) || 'GB';
-
-    const active = await fetchActiveAdsByPageId(pageId, country, 25);
-    const all = active.length > 0 ? await fetchAllAdsByPageId(pageId, country, 100) : [];
-    const summary = summariseAds(active, all, pageId);
-
-    await supabaseAdmin.from('hunt_ad_intel').upsert({
+    const en = enrichmentOf(lead);
+    const country = metaCountryCode(lead.country);
+    const checked = await qualifyLeadAds({
       lead_id: lead.id,
-      ads_active: summary.ads_active,
-      ad_count: summary.ad_count,
-      earliest_ad_start: summary.earliest_ad_start,
-      ad_days_running: summary.ad_days_running,
-      ad_copy_samples: summary.ad_copy_samples,
-      ad_platforms: summary.ad_platforms,
-      library_url: summary.library_url,
-      first_ever_ad_date: summary.first_ever_ad_date,
-      total_ads_all_time: summary.total_ads_all_time,
-      checked_at: now,
-    }, { onConflict: 'lead_id' });
-
-    // Snapshot for time-series (Section 11.1). Idempotent per fb_page_id + today.
-    if (summary.ads_active) {
-      await supabaseAdmin.from('ad_snapshots').upsert({
-        fb_page_id: pageId,
-        page_name: lead.business_name,
-        snapshot_date: now.slice(0, 10),
-        active_ad_count: summary.ad_count,
-        ad_ids: active.map(a => a.id).filter((x): x is string => !!x),
-        treatment_keywords: [],
-        country,
-      }, { onConflict: 'fb_page_id,snapshot_date' });
-    }
-
+      business_name: lead.business_name,
+      country: lead.country,
+      fb_page_id: en?.fb_page_id,
+      fb_page_url: en?.fb_page_url,
+    });
+    await persistLeadAdCheck(checked, lead.business_name, country);
     results.push({
       lead_id: lead.id,
-      ads_active: summary.ads_active,
-      ad_count: summary.ad_count,
-      ad_days_running: summary.ad_days_running,
+      ads_active: checked.ads_active,
+      ad_count: checked.ad_count,
+      ad_days_running: checked.ad_days_running,
+      ad_activity: checked.ad_activity,
     });
   }
 
@@ -121,8 +120,9 @@ export async function POST(request: NextRequest) {
     success: true,
     processed: results.length,
     token_configured: hasToken,
-    ...(!hasToken && { warning: 'META_AD_LIBRARY_TOKEN not set — all leads recorded as ads_active=false. Add the token and refetch to see real data.' }),
-    ads_active_count: results.filter(r => r.ads_active).length,
+    ...(!hasToken && { warning: 'META_AD_LIBRARY_TOKEN not set — leads recorded as not_checked / unknown, not as "not running ads". Add the token and refetch to see real data.' }),
+    ads_active_count: results.filter(r => r.ads_active === true).length,
+    unknown_count: results.filter(r => r.ad_activity === 'unknown' || r.ad_activity === 'not_checked').length,
     results,
   });
 }

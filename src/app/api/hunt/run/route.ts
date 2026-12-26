@@ -8,10 +8,11 @@ import {
   loadDeviceKeywords, loadBookingFingerprints,
   domainFromUrl, lookupCompaniesHouse, lookupDomainCreated,
 } from '@/lib/hunt';
-import { fetchActiveAdsByPageId, fetchAllAdsByPageId, summariseAds } from '@/lib/meta-ads';
+import { qualifyLeadAds, persistLeadAdCheck } from '@/lib/hunt-ads';
 import { scoreLead } from '@/lib/hunt-scoring';
 import { postLeadCard, postText } from '@/lib/hunt-slack';
-import { isoCountry } from '@/lib/hunt';
+import { isUKCountry, metaCountryCode } from '@/lib/country';
+import { extractFbPageIdFromUrl, resolveFacebookPageId } from '@/lib/facebook-page';
 
 // ═══════════════════════════════════════════════════════
 // /api/hunt/run
@@ -82,7 +83,11 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
     const deviceHit = detectDevices(html, devices);
     const booking = detectBookingSystem(html, bookingFps);
     const contacts = extractContacts(html);
-    const isUK = (lead.country || '').toLowerCase().includes('kingdom');
+    let fbPageId = contacts.fb_page_id || extractFbPageIdFromUrl(contacts.fb_page_url);
+    if (!fbPageId && contacts.fb_page_url) {
+      fbPageId = await resolveFacebookPageId(contacts.fb_page_url);
+    }
+    const isUK = isUKCountry(lead.country);
     const ch = isUK ? await lookupCompaniesHouse(lead.business_name) : null;
     const domain = domainFromUrl(fetched.final_url || website);
     const domainCreated = domain ? await lookupDomainCreated(domain) : null;
@@ -104,7 +109,7 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
       email_found: contacts.email ?? lead.email,
       phone_found: contacts.phone ?? lead.phone_formatted ?? lead.phone,
       fb_page_url: contacts.fb_page_url,
-      fb_page_id: contacts.fb_page_id,
+      fb_page_id: fbPageId,
       companies_house_number: ch?.company_number ?? null,
       incorporation_date: ch?.date_of_creation ?? null,
       company_status: ch?.company_status ?? null,
@@ -113,37 +118,15 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
     }, { onConflict: 'lead_id' });
 
     // ─── ad-check ───────────────────────────
-    if (contacts.fb_page_id) {
-      const country = isoCountry(lead.country) || 'GB';
-      const active = await fetchActiveAdsByPageId(contacts.fb_page_id, country, 25);
-      const all = active.length > 0 ? await fetchAllAdsByPageId(contacts.fb_page_id, country, 100) : [];
-      const summary = summariseAds(active, all, contacts.fb_page_id);
-      await supabaseAdmin.from('hunt_ad_intel').upsert({
-        lead_id: lead.id,
-        ads_active: summary.ads_active,
-        ad_count: summary.ad_count,
-        earliest_ad_start: summary.earliest_ad_start,
-        ad_days_running: summary.ad_days_running,
-        ad_copy_samples: summary.ad_copy_samples,
-        ad_platforms: summary.ad_platforms,
-        library_url: summary.library_url,
-        first_ever_ad_date: summary.first_ever_ad_date,
-        total_ads_all_time: summary.total_ads_all_time,
-        checked_at: now,
-      }, { onConflict: 'lead_id' });
-
-      if (summary.ads_active) {
-        await supabaseAdmin.from('ad_snapshots').upsert({
-          fb_page_id: contacts.fb_page_id,
-          page_name: lead.business_name,
-          snapshot_date: now.slice(0, 10),
-          active_ad_count: summary.ad_count,
-          ad_ids: active.map(a => a.id).filter((x): x is string => !!x),
-          treatment_keywords: deviceHit.devices_found,
-          country,
-        }, { onConflict: 'fb_page_id,snapshot_date' });
-      }
-    }
+    const country = metaCountryCode(lead.country);
+    const adCheck = await qualifyLeadAds({
+      lead_id: lead.id,
+      business_name: lead.business_name,
+      country: lead.country,
+      fb_page_id: fbPageId,
+      fb_page_url: contacts.fb_page_url,
+    });
+    await persistLeadAdCheck(adCheck, lead.business_name, country);
 
     // ─── score ──────────────────────────────
     const score = await scoreLead(lead.id);
@@ -198,7 +181,7 @@ async function runHunt({ lead_ids, limit = 15, personalize = true, slack = true,
           booking_system: e.booking_system,
           google_review_count: lead.google_review_count,
           google_rating: lead.google_rating,
-          ads_active: !!i.ads_active,
+          ads_active: i.ads_active ?? null,
           ad_count: i.ad_count || 0,
           ad_days_running: i.ad_days_running,
           library_url: i.library_url,

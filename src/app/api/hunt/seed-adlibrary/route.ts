@@ -85,9 +85,15 @@ async function handleSearch(body: SearchBody) {
     }, { status: 400 });
   }
 
-  const rows = await searchAdsByKeyword(keyword, country, limit);
+  const fetched = await searchAdsByKeyword(keyword, country, limit);
+  if (fetched.status !== 'ok') {
+    return NextResponse.json({
+      error: fetched.error || 'Meta Ad Library search failed',
+      status: fetched.status,
+    }, { status: fetched.status === 'rate_limited' ? 429 : 502 });
+  }
   const expected = currencyFor(country);
-  return await ingestRows(rows.map(r => normalise(r)), { country, search_term: keyword, expected_currency: expected });
+  return await ingestRows(fetched.ads.map(r => normalise(r)), { country, search_term: keyword, expected_currency: expected });
 }
 
 function normalise(r: AdRow) {
