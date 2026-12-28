@@ -101,7 +101,7 @@ describe('Places cost caps', () => {
       'international_phone_number',
       'website',
       'url',
-      'address_component',
+      'address_components',
     ]);
     assert.equal(fields.includes('rating'), false);
     assert.equal(fields.includes('user_ratings_total'), false);

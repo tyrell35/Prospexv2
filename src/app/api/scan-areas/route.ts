@@ -45,6 +45,18 @@ class AreaSearchError extends Error {
   }
 }
 
+class PartialAreaSearchError extends AreaSearchError {
+  readonly items: Record<string, unknown>[];
+  readonly provider: SearchProvider;
+
+  constructor(message: string, items: Record<string, unknown>[], provider: SearchProvider) {
+    super(message);
+    this.name = 'PartialAreaSearchError';
+    this.items = items;
+    this.provider = provider;
+  }
+}
+
 // ─── BUSINESS SEARCH (Google Places primary, optional legacy fallback) ──────
 async function searchAreaBusinesses(
   searchTerms: string[],
@@ -85,10 +97,13 @@ async function searchAreaBusinesses(
   }
 
   // Optional fallback only. Area scans do not require Outscraper or Apify.
+  const partialItems: Record<string, unknown>[] = [];
+  let partialProvider: SearchProvider | null = null;
+
   const outscrapeKey = getKey('OUTSCRAPER_API_KEY');
   if (outscrapeKey) {
     try {
-      const items = await collectFallbackTerms(searchTerms, (term) =>
+      const items = await collectFallbackTerms(searchTerms, 'outscraper', (term) =>
         outscrapeSearchDirect(term, outscrapeKey, lat, lng),
       );
       console.warn('[scan-areas] Using Outscraper fallback after Places failure');
@@ -97,22 +112,38 @@ async function searchAreaBusinesses(
       const msg = redactSecrets(err instanceof Error ? err.message : String(err));
       errors.push(`Outscraper: ${msg}`);
       console.error(`[scan-areas] Outscraper fallback failed: ${msg}`);
+      if (err instanceof PartialAreaSearchError) {
+        partialItems.push(...err.items);
+        partialProvider = 'outscraper';
+      }
     }
   }
 
   const apifyKey = getKey('APIFY_API_TOKEN');
   if (apifyKey) {
     try {
-      const items = await collectFallbackTerms(searchTerms, (term) =>
+      const items = await collectFallbackTerms(searchTerms, 'apify', (term) =>
         apifySearchDirect(term, apifyKey, lat, lng),
       );
       console.warn('[scan-areas] Using Apify fallback after Places failure');
-      return { items, provider: 'apify' };
+      return { items: [...partialItems, ...items], provider: 'apify' };
     } catch (err) {
       const msg = redactSecrets(err instanceof Error ? err.message : String(err));
       errors.push(`Apify: ${msg}`);
       console.error(`[scan-areas] Apify fallback failed: ${msg}`);
+      if (err instanceof PartialAreaSearchError) {
+        partialItems.push(...err.items);
+        partialProvider = partialProvider || 'apify';
+      }
     }
+  }
+
+  if (partialItems.length > 0 && partialProvider) {
+    throw new PartialAreaSearchError(
+      errors.join(' | ') || 'Fallback search was incomplete',
+      partialItems,
+      partialProvider,
+    );
   }
 
   throw new AreaSearchError(errors.join(' | ') || 'No business-search provider available');
@@ -120,6 +151,7 @@ async function searchAreaBusinesses(
 
 async function collectFallbackTerms(
   searchTerms: string[],
+  provider: SearchProvider,
   searchTerm: (term: string) => Promise<Record<string, unknown>[]>,
 ): Promise<Record<string, unknown>[]> {
   const items: Record<string, unknown>[] = [];
@@ -137,7 +169,10 @@ async function collectFallbackTerms(
     }
   }
 
-  if (succeededTerms > 0) return items;
+  if (termErrors.length === 0) return items;
+  if (succeededTerms > 0) {
+    throw new PartialAreaSearchError(termErrors.join(' | '), items, provider);
+  }
   throw new AreaSearchError(termErrors.join(' | ') || 'Fallback search failed');
 }
 
@@ -340,6 +375,7 @@ export async function GET(request: NextRequest) {
       let rawResults: Record<string, unknown>[] = [];
       let provider: SearchProvider = 'google_places';
       let searchFailed = false;
+      let searchComplete = true;
 
       try {
         const search = await searchAreaBusinesses(
@@ -351,11 +387,17 @@ export async function GET(request: NextRequest) {
         rawResults = search.items;
         provider = search.provider;
       } catch (err) {
-        searchFailed = true;
-        failedAreas += 1;
         const msg = redactSecrets(err instanceof Error ? err.message : String(err));
         areaErrors.push(msg);
         console.error(`[scan-areas] Search failed for ${area.area_name}: ${msg}`);
+        if (err instanceof PartialAreaSearchError && err.items.length > 0) {
+          rawResults = err.items;
+          provider = err.provider;
+          searchComplete = false;
+        } else {
+          searchFailed = true;
+        }
+        failedAreas += 1;
       }
 
       if (!shouldMarkAreaScanned(searchFailed)) {
@@ -440,6 +482,21 @@ export async function GET(request: NextRequest) {
 
       console.log(`[scan-areas] ${area.area_name}: ${areaQualified} qualified leads saved to DB`);
 
+      totalFound += newLeads.length;
+      totalQualified += areaQualified;
+
+      if (!searchComplete) {
+        results.push({
+          area_name: area.area_name as string,
+          found: newLeads.length,
+          qualified: areaQualified,
+          provider,
+          errors: areaErrors,
+          scanned: false,
+        });
+        continue;
+      }
+
       await supabase
         .from('affluent_areas')
         .update({
@@ -451,8 +508,6 @@ export async function GET(request: NextRequest) {
         .eq('id', area.id);
 
       successfulAreaIds.push(area.id as string);
-      totalFound += newLeads.length;
-      totalQualified += areaQualified;
       results.push({
         area_name: area.area_name as string,
         found: newLeads.length,

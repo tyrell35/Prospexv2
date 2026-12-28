@@ -37,7 +37,7 @@ export const PLACES_DETAIL_FIELDS = [
   'international_phone_number',
   'website',
   'url',
-  'address_component',
+  'address_components',
 ].join(',');
 
 const SUCCESS_STATUSES = new Set(['OK', 'ZERO_RESULTS']);
