@@ -87,23 +87,35 @@ export default function AreasPage() {
       const ids = Array.from(selected);
       let totalFound = 0;
       let totalQualified = 0;
+      let scanned = 0;
+      const failures: string[] = [];
 
       for (let i = 0; i < ids.length; i++) {
         const area = areas.find(a => a.id === ids[i]);
         setScanProgress({ current: i + 1, total: ids.length, area: area?.area_name || 'Unknown' });
-        const res = await fetch(`/api/scan-areas?area_id=${ids[i]}&niche=${nicheQueryParam}`);
-        const data = await res.json();
-        totalFound += Number(data.total_found) || 0;
-        totalQualified += Number(data.qualified) || 0;
+        try {
+          const res = await fetch(`/api/scan-areas?area_id=${ids[i]}&niche=${nicheQueryParam}`);
+          const data = await res.json();
+          totalFound += Number(data.total_found) || 0;
+          totalQualified += Number(data.qualified) || 0;
+          scanned += Number(data.areas_scanned) || 0;
+          if (!res.ok) {
+            failures.push(data.error || data.details || `Scan failed for ${area?.area_name || 'area'}`);
+          }
+        } catch (err) {
+          failures.push(`${area?.area_name || 'area'}: ${String(err)}`);
+        }
       }
 
       setScanProgress(null);
-      setScanResult(`Scanned ${ids.length} areas for "${activeNiche}" — ${totalFound} prospects found, ${totalQualified} qualified`);
+      const summary = `Scanned ${scanned} of ${ids.length} areas for "${activeNiche}" — ${totalFound} prospects found, ${totalQualified} qualified`;
+      setScanResult(failures.length > 0 ? `${summary}. Failures: ${failures.join('; ')}` : summary);
       setSelected(new Set());
       fetchAreas();
     } catch (err) {
       setScanProgress(null);
       setScanResult(`Error: ${String(err)}`);
+      fetchAreas();
     }
     setScanning(false);
   };
@@ -115,10 +127,16 @@ export default function AreasPage() {
     try {
       const res = await fetch(`/api/scan-areas?count=3&niche=${nicheQueryParam}`);
       const data = await res.json();
-      setScanResult(`Scanned ${data.areas_scanned || 0} areas for "${activeNiche}" — ${data.total_found || 0} prospects, ${data.qualified || 0} qualified`);
+      const summary = `Scanned ${data.areas_scanned || 0} areas for "${activeNiche}" — ${data.total_found || 0} prospects, ${data.qualified || 0} qualified`;
+      if (!res.ok) {
+        setScanResult(`${summary}. ${data.error || data.details || 'Area scan failed'}`);
+      } else {
+        setScanResult(summary);
+      }
       fetchAreas();
     } catch (err) {
       setScanResult(`Error: ${String(err)}`);
+      fetchAreas();
     }
     setScanning(false);
   };
