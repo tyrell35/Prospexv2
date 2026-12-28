@@ -10,8 +10,10 @@
 // Cost caps:
 //   - Text Search: 1 page (max 20 results) per search term
 //   - Unique places per area: 30
-//   - Place Details: at most 30 per area, and only the contact/identity fields
-//     Text Search does not return (phone, website, maps URL, address parts)
+//   - Place Details: only for businesses not already stored as leads, at most
+//     30 per area, and only contact/identity fields Text Search does not return
+//     (phone, website, maps URL, address parts). Rating and review counts come
+//     from Text Search so Details does not request Atmosphere Data.
 
 import { parseCityFromAddress } from './parse-location';
 
@@ -23,8 +25,11 @@ export const PLACES_MAX_RESULTS_PER_TERM = 20;
 export const PLACES_MAX_UNIQUE_PER_AREA = 30;
 export const PLACES_MAX_DETAILS_PER_AREA = 30;
 export const PLACES_SEARCH_RADIUS_METERS = 5000;
+export const PLACES_REQUEST_TIMEOUT_MS = 10_000;
+export const SCAN_AREAS_DEFAULT_COUNT = 3;
+export const SCAN_AREAS_MAX_COUNT = 5;
 
-/** Legacy Details fields. Contact fields are required because Text Search omits phone and website. */
+/** Contact fields only. Rating and user_ratings_total stay on Text Search to avoid Atmosphere billing. */
 export const PLACES_DETAIL_FIELDS = [
   'name',
   'formatted_address',
@@ -32,12 +37,11 @@ export const PLACES_DETAIL_FIELDS = [
   'international_phone_number',
   'website',
   'url',
-  'rating',
-  'user_ratings_total',
   'address_component',
 ].join(',');
 
 const SUCCESS_STATUSES = new Set(['OK', 'ZERO_RESULTS']);
+const DETAILS_OK_STATUSES = new Set(['OK', 'ZERO_RESULTS', 'NOT_FOUND']);
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -56,6 +60,8 @@ export interface PlacesAreaSearchOptions {
   lng?: number | null;
   country?: string | null;
   fetchImpl?: FetchLike;
+  existingBusinessNames?: Iterable<string>;
+  isExistingLead?: (businessName: string) => boolean | Promise<boolean>;
 }
 
 export interface PlacesLeadItem {
@@ -89,8 +95,25 @@ export class PlacesSearchError extends Error {
 
 export function redactSecrets(text: string): string {
   return text
-    .replace(/([?&]key=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/([?&](?:key|token)=)[^&\s]+/gi, '$1[redacted]')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]');
+}
+
+export function clampScanCount(raw: string | null | undefined): number {
+  const parsed = parseInt(raw || String(SCAN_AREAS_DEFAULT_COUNT), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return SCAN_AREAS_DEFAULT_COUNT;
+  return Math.min(parsed, SCAN_AREAS_MAX_COUNT);
+}
+
+export function normalizeBusinessName(name: string): string {
+  return name.toLowerCase().trim();
+}
+
+function timeoutFetch(fetchImpl: FetchLike): FetchLike {
+  return (input, init) => fetchImpl(input, {
+    ...init,
+    signal: init?.signal ?? AbortSignal.timeout(PLACES_REQUEST_TIMEOUT_MS),
+  });
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -182,10 +205,11 @@ async function readPlacesJson(
   url: string,
   fetchImpl: FetchLike,
   label: string,
+  okStatuses: Set<string> = SUCCESS_STATUSES,
 ): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetchImpl(url);
+    response = await timeoutFetch(fetchImpl)(url);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new PlacesSearchError(`${label} request failed: ${redactSecrets(msg)}`);
@@ -210,7 +234,7 @@ async function readPlacesJson(
   if (!data) throw new PlacesSearchError(`${label} returned an unexpected payload`);
 
   const status = asString(data.status) || 'UNKNOWN_ERROR';
-  if (!SUCCESS_STATUSES.has(status)) {
+  if (!okStatuses.has(status)) {
     const detail = asString(data.error_message);
     throw new PlacesSearchError(
       `${label} status ${status}${detail ? `: ${redactSecrets(detail)}` : ''}`,
@@ -276,7 +300,9 @@ export async function fetchPlaceDetails(
     }),
     fetchImpl,
     'Place Details',
+    DETAILS_OK_STATUSES,
   );
+  if (asString(data.status) === 'NOT_FOUND') return null;
   return asRecord(data.result);
 }
 
@@ -291,6 +317,9 @@ export async function searchAreaWithPlaces(opts: PlacesAreaSearchOptions): Promi
 
   const fetchImpl = opts.fetchImpl || fetch;
   const unique = new Map<string, Record<string, unknown>>();
+  const existingNames = new Set(
+    Array.from(opts.existingBusinessNames || []).map((name) => normalizeBusinessName(name)).filter(Boolean),
+  );
   let textSearchRequests = 0;
 
   for (const term of opts.searchTerms) {
@@ -319,19 +348,37 @@ export async function searchAreaWithPlaces(opts: PlacesAreaSearchOptions): Promi
   let detailsRequests = 0;
 
   for (const place of places) {
-    const placeId = asString(place.place_id);
-    let details: Record<string, unknown> | null = null;
+    const preview = mapPlaceToLeadItem(place, null, opts.country || null);
+    if (!preview) continue;
 
-    if (placeId && detailsRequests < PLACES_MAX_DETAILS_PER_AREA) {
-      detailsRequests += 1;
-      try {
-        details = await fetchPlaceDetails(placeId, opts.apiKey, fetchImpl);
-      } catch (err) {
-        // Keep Text Search fields if a single Details call fails. A denied or
-        // quota-exhausted key will already have failed Text Search.
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[scan-areas] Place Details skipped: ${redactSecrets(msg)}`);
-      }
+    // Existing leads are skipped by the same case-insensitive business_name
+    // match used later in scan-areas, so they do not incur a Details charge.
+    const alreadyStored = existingNames.has(normalizeBusinessName(preview.name))
+      || (opts.isExistingLead ? await opts.isExistingLead(preview.name) : false);
+    if (alreadyStored) {
+      items.push(preview);
+      continue;
+    }
+
+    const placeId = asString(place.place_id);
+    if (!placeId) {
+      throw new PlacesSearchError(`Place Details unavailable for "${preview.name}"`);
+    }
+    if (detailsRequests >= PLACES_MAX_DETAILS_PER_AREA) break;
+
+    detailsRequests += 1;
+    let details: Record<string, unknown> | null;
+    try {
+      details = await fetchPlaceDetails(placeId, opts.apiKey, fetchImpl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw err instanceof PlacesSearchError
+        ? err
+        : new PlacesSearchError(`Place Details failed: ${redactSecrets(msg)}`);
+    }
+
+    if (!details) {
+      throw new PlacesSearchError(`Place Details returned no result for "${preview.name}"`);
     }
 
     const mapped = mapPlaceToLeadItem(place, details, opts.country || null);

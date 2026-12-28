@@ -4,6 +4,7 @@ import { supabaseAdmin as supabase } from "@/lib/supabase-admin";
 import { cronOrUnauthorized, isCronAuthorized } from '@/lib/cron-auth';
 import { authOr401 } from '@/lib/api-auth';
 import {
+  clampScanCount,
   redactSecrets,
   scanRunStatus,
   searchAreaWithPlaces,
@@ -62,6 +63,15 @@ async function searchAreaBusinesses(
         lat,
         lng,
         country,
+        isExistingLead: async (businessName) => {
+          const { data: existing } = await supabase
+            .from('leads')
+            .select('id')
+            .ilike('business_name', businessName)
+            .limit(1)
+            .maybeSingle();
+          return !!existing;
+        },
       });
       return { items: items as unknown as Record<string, unknown>[], provider: 'google_places' };
     } catch (err) {
@@ -78,11 +88,9 @@ async function searchAreaBusinesses(
   const outscrapeKey = getKey('OUTSCRAPER_API_KEY');
   if (outscrapeKey) {
     try {
-      const items: Record<string, unknown>[] = [];
-      for (const term of searchTerms) {
-        const batch = await outscrapeSearchDirect(term, outscrapeKey, lat, lng);
-        items.push(...batch);
-      }
+      const items = await collectFallbackTerms(searchTerms, (term) =>
+        outscrapeSearchDirect(term, outscrapeKey, lat, lng),
+      );
       console.warn('[scan-areas] Using Outscraper fallback after Places failure');
       return { items, provider: 'outscraper' };
     } catch (err) {
@@ -95,11 +103,9 @@ async function searchAreaBusinesses(
   const apifyKey = getKey('APIFY_API_TOKEN');
   if (apifyKey) {
     try {
-      const items: Record<string, unknown>[] = [];
-      for (const term of searchTerms) {
-        const batch = await apifySearchDirect(term, apifyKey, lat, lng);
-        items.push(...batch);
-      }
+      const items = await collectFallbackTerms(searchTerms, (term) =>
+        apifySearchDirect(term, apifyKey, lat, lng),
+      );
       console.warn('[scan-areas] Using Apify fallback after Places failure');
       return { items, provider: 'apify' };
     } catch (err) {
@@ -110,6 +116,29 @@ async function searchAreaBusinesses(
   }
 
   throw new AreaSearchError(errors.join(' | ') || 'No business-search provider available');
+}
+
+async function collectFallbackTerms(
+  searchTerms: string[],
+  searchTerm: (term: string) => Promise<Record<string, unknown>[]>,
+): Promise<Record<string, unknown>[]> {
+  const items: Record<string, unknown>[] = [];
+  const termErrors: string[] = [];
+  let succeededTerms = 0;
+
+  for (const term of searchTerms) {
+    try {
+      const batch = await searchTerm(term);
+      items.push(...batch);
+      succeededTerms += 1;
+    } catch (err) {
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+      termErrors.push(msg);
+    }
+  }
+
+  if (succeededTerms > 0) return items;
+  throw new AreaSearchError(termErrors.join(' | ') || 'Fallback search failed');
 }
 
 // ─── OUTSCRAPER DIRECT (optional fallback) ──────────────────
@@ -266,7 +295,7 @@ export async function GET(request: NextRequest) {
   }
   try {
     const { searchParams } = new URL(request.url);
-    const count = parseInt(searchParams.get('count') || '3', 10);
+    const count = clampScanCount(searchParams.get('count'));
     const areaId = searchParams.get('area_id');
     const nicheParam = searchParams.get('niche');
 

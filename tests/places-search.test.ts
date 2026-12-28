@@ -7,7 +7,10 @@ import {
   PLACES_MAX_PAGES_PER_TERM,
   PLACES_MAX_RESULTS_PER_TERM,
   PLACES_MAX_UNIQUE_PER_AREA,
+  PLACES_REQUEST_TIMEOUT_MS,
   PLACES_TEXT_SEARCH_URL,
+  SCAN_AREAS_MAX_COUNT,
+  clampScanCount,
   estimateDailyPlacesRequests,
   mapPlaceToLeadItem,
   redactSecrets,
@@ -46,8 +49,6 @@ describe('Places mapping', () => {
         formatted_phone_number: '020 7946 0000',
         website: 'https://harleyclinic.example',
         url: 'https://maps.google.com/?cid=123',
-        rating: 4.7,
-        user_ratings_total: 88,
         address_components: [
           { long_name: 'London', short_name: 'London', types: ['locality'] },
           { long_name: 'United Kingdom', short_name: 'GB', types: ['country'] },
@@ -64,8 +65,8 @@ describe('Places mapping', () => {
     assert.equal(mapped.phone, '+44 20 7946 0000');
     assert.equal(mapped.site, 'https://harleyclinic.example');
     assert.equal(mapped.website, 'https://harleyclinic.example');
-    assert.equal(mapped.rating, 4.7);
-    assert.equal(mapped.reviews, 88);
+    assert.equal(mapped.rating, 4.6);
+    assert.equal(mapped.reviews, 42);
     assert.equal(mapped.google_maps_url, 'https://maps.google.com/?cid=123');
     assert.equal(mapped.email, null);
     assert.equal(mapped._provider, 'google_places');
@@ -100,10 +101,10 @@ describe('Places cost caps', () => {
       'international_phone_number',
       'website',
       'url',
-      'rating',
-      'user_ratings_total',
       'address_component',
     ]);
+    assert.equal(fields.includes('rating'), false);
+    assert.equal(fields.includes('user_ratings_total'), false);
     assert.equal(fields.includes('reviews'), false);
     assert.equal(fields.includes('photos'), false);
   });
@@ -194,6 +195,69 @@ describe('Places cost caps', () => {
     assert.equal(estimate.details, 90);
     assert.equal(estimate.total, 99);
   });
+
+  it('skips Place Details for businesses already stored as leads', async () => {
+    const calls: string[] = [];
+    const fetchImpl = async (url: string) => {
+      calls.push(url);
+      if (url.startsWith(PLACES_TEXT_SEARCH_URL)) {
+        return jsonResponse({
+          status: 'OK',
+          results: [
+            place('old1', 'Existing Clinic'),
+            place('new1', 'Brand New Clinic'),
+          ],
+        });
+      }
+      const placeId = new URL(url).searchParams.get('place_id');
+      assert.equal(placeId, 'new1');
+      return jsonResponse({
+        status: 'OK',
+        result: {
+          name: 'Brand New Clinic',
+          formatted_address: '2 High Street, London, UK',
+          website: 'https://brandnew.example',
+          international_phone_number: '+44 20 1111 1111',
+        },
+      });
+    };
+
+    const { items, detailsRequests } = await searchAreaWithPlaces({
+      searchTerms: ['aesthetic clinic Chelsea'],
+      apiKey: 'test-key',
+      fetchImpl,
+      isExistingLead: async (name) => name === 'Existing Clinic',
+    });
+
+    assert.equal(detailsRequests, 1);
+    assert.equal(calls.filter((url) => url.startsWith(PLACES_DETAILS_URL)).length, 1);
+    assert.equal(items.length, 2);
+    assert.equal(items.find((item) => item.name === 'Brand New Clinic')?.website, 'https://brandnew.example');
+  });
+
+  it('caps a manual scan count so one request cannot scan the whole table', () => {
+    assert.equal(clampScanCount(null), 3);
+    assert.equal(clampScanCount('3'), 3);
+    assert.equal(clampScanCount('50'), SCAN_AREAS_MAX_COUNT);
+    assert.equal(clampScanCount('0'), 3);
+  });
+
+  it('attaches a per-request timeout to Google Places calls', async () => {
+    let sawSignal = false;
+    const fetchImpl = async (_url: string, init?: RequestInit) => {
+      sawSignal = !!init?.signal;
+      return jsonResponse({ status: 'ZERO_RESULTS', results: [] });
+    };
+
+    await textSearchPlaces({
+      query: 'aesthetic clinic Chelsea',
+      apiKey: 'test-key',
+      fetchImpl,
+    });
+
+    assert.equal(sawSignal, true);
+    assert.equal(PLACES_REQUEST_TIMEOUT_MS, 10_000);
+  });
 });
 
 describe('Places failure path', () => {
@@ -223,6 +287,35 @@ describe('Places failure path', () => {
     assert.equal(scanRunStatus(0), 'complete');
   });
 
+  it('fails the area when Place Details is denied after Text Search succeeds', async () => {
+    const fetchImpl = async (url: string) => {
+      if (url.startsWith(PLACES_TEXT_SEARCH_URL)) {
+        return jsonResponse({
+          status: 'OK',
+          results: [place('deny1', 'Denied Clinic')],
+        });
+      }
+      return jsonResponse({
+        status: 'REQUEST_DENIED',
+        error_message: 'This API project is not authorized to use this API.',
+      });
+    };
+
+    await assert.rejects(
+      () => searchAreaWithPlaces({
+        searchTerms: ['aesthetic clinic Chelsea'],
+        apiKey: 'test-key',
+        fetchImpl,
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /REQUEST_DENIED/);
+        return true;
+      },
+    );
+    assert.equal(shouldMarkAreaScanned(true), false);
+  });
+
   it('treats ZERO_RESULTS as a successful empty search', async () => {
     const fetchImpl = async (url: string) => {
       if (url.startsWith(PLACES_TEXT_SEARCH_URL)) {
@@ -248,5 +341,12 @@ describe('Places failure path', () => {
     const redacted = redactSecrets(leaked);
     assert.equal(redacted.includes('AIzaSyDummyKeyValue1234567890abcd'), false);
     assert.match(redacted, /key=\[redacted\]/);
+  });
+
+  it('redacts token query values from error text', () => {
+    const leaked = 'Apify error (403): https://api.apify.com/v2/acts/x/run-sync-get-dataset-items?token=apify_secret_token_value';
+    const redacted = redactSecrets(leaked);
+    assert.equal(redacted.includes('apify_secret_token_value'), false);
+    assert.match(redacted, /token=\[redacted\]/);
   });
 });
