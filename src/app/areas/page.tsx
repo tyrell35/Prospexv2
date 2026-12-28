@@ -93,6 +93,9 @@ export default function AreasPage() {
         setScanProgress({ current: i + 1, total: ids.length, area: area?.area_name || 'Unknown' });
         const res = await fetch(`/api/scan-areas?area_id=${ids[i]}&niche=${nicheQueryParam}`);
         const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || data.details || `Scan failed for ${area?.area_name || 'area'}`);
+        }
         totalFound += Number(data.total_found) || 0;
         totalQualified += Number(data.qualified) || 0;
       }
@@ -115,6 +118,9 @@ export default function AreasPage() {
     try {
       const res = await fetch(`/api/scan-areas?count=3&niche=${nicheQueryParam}`);
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || data.details || 'Area scan failed');
+      }
       setScanResult(`Scanned ${data.areas_scanned || 0} areas for "${activeNiche}" — ${data.total_found || 0} prospects, ${data.qualified || 0} qualified`);
       fetchAreas();
     } catch (err) {

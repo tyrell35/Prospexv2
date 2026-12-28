@@ -33,8 +33,9 @@ Internal B2B lead generation tool for SMMA agencies targeting med spas and aesth
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API → Project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API → anon key |
-| `OUTSCRAPER_API_KEY` | outscraper.com → Profile → API Keys |
-| `APIFY_API_TOKEN` | apify.com → Settings → Integrations → API Token |
+| `GOOGLE_PLACES_API_KEY` | Google Cloud → APIs & Services → Credentials. Enable **Places API** (legacy) on the key. Used for location autocomplete and area scans. |
+| `OUTSCRAPER_API_KEY` | Optional fallback for area scans. outscraper.com → Profile → API Keys |
+| `APIFY_API_TOKEN` | Optional fallback for area scans. apify.com → Settings → Integrations → API Token |
 | `FIRECRAWL_API_KEY` | firecrawl.dev → Dashboard → API Keys |
 | `OPENAI_API_KEY` | platform.openai.com → API Keys → Create |
 | `DATAFORSEO_LOGIN` | dataforseo.com → Dashboard → API Access |
